@@ -1816,6 +1816,52 @@ export class LearningCompanionFacadeController {
     }
   }
 
+  @Get('memories')
+  @Header('Cache-Control', 'private, no-store')
+  async getMemories(@Req() req: Request, @Res() res: Response) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.ai.request({
+        method: 'GET',
+        path: `/internal/learning-companion/memories`,
+        requestId: randomUUID(),
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã tải ghi nhận ôn tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
+  @Delete('memories/:memoryId')
+  @Header('Cache-Control', 'private, no-store')
+  async forgetMemory(
+    @Param('memoryId') memoryId: string,
+    @Req() req: Request,
+    @Res() res: Response,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const parsedMemoryId = z.string().uuid().parse(memoryId);
+      const input = aiLearnerPreferenceForgetV1Schema.parse(body);
+      const data = await this.ai.request({
+        method: 'DELETE',
+        path: `/internal/learning-companion/memories/${encodeURIComponent(parsedMemoryId)}`,
+        requestId: input.requestId,
+        purpose: 'ai:companion:use',
+        scope: 'ai:companion:use',
+        body: input,
+        actor,
+      });
+      return res.status(200).json({ success: true, code: 200, message: 'Đã xóa ghi nhận ôn tập.', data, trace_id: actor.traceId });
+    } catch (error) {
+      return handleFacadeError(error, actor.traceId);
+    }
+  }
+
   @Get('preferences')
   @Header('Cache-Control', 'private, no-store')
   async getPreferences(@Req() req: Request, @Res() res: Response) {

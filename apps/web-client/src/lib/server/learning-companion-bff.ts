@@ -277,6 +277,19 @@ export async function companionUnifiedArtifactDelete(request: NextRequest, conve
   return proxy(request, `${prefix}/conversations/${conversationId}/artifacts/${artifactId}`, 'DELETE', parsed.data);
 }
 
+export async function companionMemoriesList(request: NextRequest) {
+  return proxy(request, `${prefix}/memories`, 'GET');
+}
+
+export async function companionMemoriesForget(request: NextRequest, id: string) {
+  if (!uuid.safeParse(id).success) return invalid();
+  const parsed = aiLearnerPreferenceForgetV1Schema.safeParse({
+    schemaVersion: 1, requestId: crypto.randomUUID(), expectedRevision: Number(request.nextUrl.searchParams.get('revision')),
+  });
+  if (!parsed.success) return invalid();
+  return proxy(request, `${prefix}/memories/${id}`, 'DELETE', parsed.data);
+}
+
 export async function companionPreferencesList(request: NextRequest) {
   const entries = Array.from(request.nextUrl.searchParams.entries());
   if (entries.some(([key]) => key !== 'schemaVersion')) return invalid();

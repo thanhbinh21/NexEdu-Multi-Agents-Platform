@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { companionReadCallV1Schema } from './companion-read-contract.js';
-import { COMPANION_BOUNDS, companionContextRefSchema, companionContextRefsSchema, roadmapWorkflowV1Schema } from './learning-companion.js';
+import { COMPANION_BOUNDS, companionClarificationFieldSchema, companionContextRefSchema, companionContextRefsSchema, roadmapWorkflowV1Schema } from './learning-companion.js';
 import { ownerStructureEditChangeV3Schema } from './owner-edit.js';
 
 export const AI_LEGACY_ENGINE_VERSION = 'LEGACY_V1';
@@ -8,6 +8,8 @@ export const AI_UNIFIED_ENGINE_VERSION = 'UNIFIED_V1';
 export const AI_ANALYSIS_BODY_MAX_CHARS = 24_000;
 export const AI_ANALYSIS_MAX_CRITERIA = 5;
 export const AI_ANALYSIS_MAX_CELLS = 3 * AI_ANALYSIS_MAX_CRITERIA;
+export const AI_STUDY_QUESTION_COUNT = { min: 1, max: 20 } as const;
+const studyCountSource = z.enum(['TEXT', 'FIELD', 'DEPTH_PRESET', 'PREFERENCE', 'DEFAULT']);
 export const AI_UNIFIED_LIMITS = {
   runGenerates: 6,
   runDeadlineMs: 600_000,
@@ -16,7 +18,7 @@ export const AI_UNIFIED_LIMITS = {
   childDepth: 1,
   activeChildren: 1,
   sessionGenerates: 24,
-  sessionResponses: 12,
+  sessionResponses: 20,
   payloadRetentionDays: 365,
   metadataRetentionDays: 365,
   preferenceRetentionDays: 365,
@@ -48,6 +50,15 @@ const timestamp = z.string().datetime({ offset: true });
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const identifier = z.string().min(1).max(160).regex(/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/);
 const text = (max: number) => z.string().trim().min(1).max(max);
+export const aiStudyDepthV1Schema = z.enum(['SIMPLE', 'STANDARD', 'DETAILED']);
+export type AiStudyDepthV1 = z.infer<typeof aiStudyDepthV1Schema>;
+export const aiStudyPlanV1Schema = z.object({
+  questionTarget: z.number().int().min(AI_STUDY_QUESTION_COUNT.min).max(AI_STUDY_QUESTION_COUNT.max).optional(),
+  depth: aiStudyDepthV1Schema.optional(),
+  countSource: studyCountSource,
+  limitNotice: text(200).optional(),
+}).strict();
+export type AiStudyPlanV1 = z.infer<typeof aiStudyPlanV1Schema>;
 const learnerText = text(COMPANION_BOUNDS.textChars);
 const answerText = text(COMPANION_BOUNDS.answerChars);
 const refIds = z.array(identifier).max(24).refine((refs) => new Set(refs).size === refs.length);
@@ -437,12 +448,14 @@ export const childTaskBindingV1Schema = z.object({
   analysisBrief: aiAnalysisBriefV1Schema.optional(),
   followUpChildKind: z.literal('STUDY_COACH').optional(),
   followUpGoal: learnerText.optional(),
+  studyPlan: aiStudyPlanV1Schema.optional(),
   handoffFromTaskId: uuid.optional(),
   sourceArtifactId: uuid.optional(),
   criterionAssessment: aiFrozenCriterionAssessmentV1Schema.optional(),
 }).strict().refine((binding) => Date.parse(binding.deadlineAt) <= Date.parse(binding.expiresAt)
   && (binding.kind === 'STUDY_COACH' ? binding.purpose === 'STUDY' && binding.session !== undefined
-    : binding.purpose === 'ANALYSIS' && binding.session === undefined));
+    : binding.purpose === 'ANALYSIS' && binding.session === undefined)
+  && (!binding.studyPlan || binding.kind === 'KNOWLEDGE_ANALYST' && binding.followUpChildKind === 'STUDY_COACH'));
 export type ChildTaskBindingV1 = z.infer<typeof childTaskBindingV1Schema>;
 
 const unifiedReadCatalogId = z.string().regex(/^(?!__proto__$|constructor$|prototype$)[a-z0-9][a-z0-9._-]{1,119}$/u).max(120);
@@ -533,7 +546,8 @@ export const unifiedReadCallsV1Schema = z.array(unifiedReadCallV1Schema).min(1).
 
 export const aiRunDecisionV1Schema = z.discriminatedUnion('kind', [
   z.object({ ...v1, kind: z.literal('ANSWER'), text: answerText, sourceRefIds: refIds }).strict(),
-  z.object({ ...v1, kind: z.literal('CLARIFY'), question: text(2_000) }).strict(),
+  z.object({ ...v1, kind: z.literal('CLARIFY'), question: text(2_000),
+    field: companionClarificationFieldSchema.optional(), suggestions: z.array(text(200)).max(1).optional() }).strict(),
   z.object({ ...v1, kind: z.literal('READ'), calls: unifiedReadCallsV1Schema }).strict(),
   z.object({ ...v1, kind: z.literal('PREPARE'), intent: suggestedIntent }).strict(),
   z.object({ ...v1, kind: z.literal('DELEGATE'), childKind: aiUnifiedChildKindV1Schema, goal: learnerText }).strict(),
@@ -571,7 +585,8 @@ const suggestedIntentV2 = z.discriminatedUnion('kind', [
 const v2 = { schemaVersion: z.literal(2) };
 export const aiRunDecisionV2Schema = z.discriminatedUnion('kind', [
   z.object({ ...v2, ...memoryCandidateField, kind: z.literal('ANSWER'), text: answerText, sourceRefIds: refIds, queryPurpose: aiQueryPurposeV1Schema.optional() }).strict(),
-  z.object({ ...v2, ...memoryCandidateField, kind: z.literal('CLARIFY'), question: text(2_000) }).strict(),
+  z.object({ ...v2, ...memoryCandidateField, kind: z.literal('CLARIFY'), question: text(2_000),
+    field: companionClarificationFieldSchema.optional(), suggestions: z.array(text(200)).max(1).optional() }).strict(),
   z.object({ ...v2, ...memoryCandidateField, kind: z.literal('READ'), calls: unifiedReadCallsV1Schema, queryPurpose: aiQueryPurposeV1Schema.optional() }).strict(),
   z.object({ ...v2, ...memoryCandidateField, kind: z.literal('PREPARE'), intent: suggestedIntentV2 }).strict(),
   z.object({
@@ -626,16 +641,119 @@ export const aiRunDecisionV2Schema = z.discriminatedUnion('kind', [
 });
 export type AiRunDecisionV2 = z.infer<typeof aiRunDecisionV2Schema>;
 
-export const aiStudyDepthV1Schema = z.enum(['SIMPLE', 'STANDARD', 'DETAILED']);
-export type AiStudyDepthV1 = z.infer<typeof aiStudyDepthV1Schema>;
 export const aiStudyEvidenceModeV1Schema = z.enum(['CATALOG', 'GENERAL', 'MIXED']);
 export type AiStudyEvidenceModeV1 = z.infer<typeof aiStudyEvidenceModeV1Schema>;
 
 export const AI_STUDY_DEPTH_PRESETS = {
   SIMPLE: { questionTarget: 5, maxResponses: 6, maxGenerates: 8 },
-  STANDARD: { questionTarget: 7, maxResponses: 8, maxGenerates: 12 },
-  DETAILED: { questionTarget: 10, maxResponses: 10, maxGenerates: 16 },
+  STANDARD: { questionTarget: 10, maxResponses: 8, maxGenerates: 12 },
+  DETAILED: { questionTarget: 15, maxResponses: 10, maxGenerates: 16 },
 } as const;
+
+export type StudyCountResolution =
+  | ({ status: 'RESOLVED' } & AiStudyPlanV1)
+  | { status: 'CLARIFY'; candidates?: number[] }
+  | { status: 'STOP' | 'INVALID' };
+
+/** Parses a numeric COUNT clarification reply without interpreting arbitrary learner text as control metadata. */
+export function parseStudyCountAnswer(input: string): number | undefined {
+  const match = /^\s*(\d{1,2})\s*(?:c\u00e2u(?:\s+h\u1ecfi)?|questions?)?\s*$/iu.exec(input);
+  const value = match ? Number(match[1]) : undefined;
+  return value !== undefined && Number.isSafeInteger(value) && value >= AI_STUDY_QUESTION_COUNT.min
+    && value <= AI_STUDY_QUESTION_COUNT.max ? value : undefined;
+}
+
+const studyNumberWords: Record<string, number> = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
+  một: 1, mốt: 1, hai: 2, ba: 3, bốn: 4, tư: 4, năm: 5, lăm: 5, sáu: 6, bảy: 7, tám: 8, chín: 9, mười: 10,
+  'mười một': 11, 'mười hai': 12, 'mười ba': 13, 'mười bốn': 14, 'mười lăm': 15,
+  'mười sáu': 16, 'mười bảy': 17, 'mười tám': 18, 'mười chín': 19, 'hai mươi': 20,
+};
+const studyNumberPattern = `-?\\d+(?:[.,]\\d+)?|${Object.keys(studyNumberWords).sort((a, b) => b.length - a.length).join('|')}`;
+const studyCountPattern = new RegExp(`(?:^|[^\\p{L}\\p{N}])(${studyNumberPattern})\\s+(câu(?:\\s+hỏi)?|questions?|quiz(?:zes)?)(?=$|[^\\p{L}\\p{N}])`, 'giu');
+
+function cleanStudyCountText(input: string): string {
+  return input.replace(/```[\s\S]*?```/gu, ' ').replace(/`[^`]*`/gu, ' ').replace(/^[ \t]*>[^\r\n]*$/gmu, ' ')
+    .replace(/“[^”]*”|‘[^’]*’|"[^"]*"|'[^']*'/gu, ' ');
+}
+
+function parseStudyNumber(value: string): number | undefined {
+  const normalized = value.toLocaleLowerCase();
+  if (Object.hasOwn(studyNumberWords, normalized)) return studyNumberWords[normalized];
+  const number = Number(normalized.replace(',', '.'));
+  return Number.isFinite(number) ? number : undefined;
+}
+
+function studyDepthFromText(input: string): AiStudyDepthV1 | undefined {
+  const simple = /(?:\bnhanh\b|\bđơn giản\b|\bquick\b|\bsimple\b|\bbrief\b)/iu.test(input);
+  const detailed = /(?:chi tiết|đầy đủ|\bdetailed\b|\bthorough\b|\bcomprehensive\b|\bfull\b)/iu.test(input);
+  return simple === detailed ? undefined : simple ? 'SIMPLE' : 'DETAILED';
+}
+
+/** Resolves a learner-selected question count without treating versions, time, or quoted text as counts. */
+export function resolveStudyCount(
+  input: string,
+  options: { questionCount?: number; depth?: AiStudyDepthV1; preferredDepth?: AiStudyDepthV1 } = {},
+): StudyCountResolution {
+  const cleaned = cleanStudyCountText(input)
+    .replace(/(?:mỗi\s+(?:lần|lượt)\s+(?:một|1)\s+câu(?:\s+hỏi)?|(?:one|1)\s+question\s+at\s+a\s+time)(?=$|[^\p{L}\p{N}])/giu, ' ');
+  if (options.questionCount !== undefined && (!Number.isSafeInteger(options.questionCount)
+    || options.questionCount < AI_STUDY_QUESTION_COUNT.min || options.questionCount > AI_STUDY_QUESTION_COUNT.max)) {
+    return { status: 'INVALID' };
+  }
+  const textualDepth = studyDepthFromText(cleaned);
+  const depth = options.depth ?? textualDepth;
+  if (options.questionCount !== undefined) return { status: 'RESOLVED', questionTarget: options.questionCount, depth, countSource: 'FIELD' };
+
+  const perTopic = cleaned.match(new RegExp(`(${studyNumberPattern})\\s+(?:chủ\\s+đề|topics?)(?=$|[^\\p{L}\\p{N}]).{0,32}?(?:mỗi\\s+(?:chủ\\s+đề|topic)|each\\s+topic)\\s+(${studyNumberPattern})\\s+(?:câu(?:\\s+hỏi)?|questions?)(?=$|[^\\p{L}\\p{N}])`, 'iu'));
+  const stopRequested = /(?:không muốn làm (?:thêm )?câu nào nữa|không làm câu nào nữa|don't want to (?:do|answer) any more questions|stop (?:the )?(?:study )?(?:quiz|practice|questions?))/iu.test(cleaned);
+  if (perTopic?.[1] && perTopic[2]) {
+    if (stopRequested) return { status: 'STOP' };
+    const product = (parseStudyNumber(perTopic[1]) ?? NaN) * (parseStudyNumber(perTopic[2]) ?? NaN);
+    if (!Number.isSafeInteger(product)) return { status: 'CLARIFY' };
+    const target = Math.max(1, Math.min(AI_STUDY_QUESTION_COUNT.max, product));
+    return { status: 'RESOLVED', questionTarget: target, depth, countSource: 'TEXT',
+      ...(product !== target ? { limitNotice: `Mỗi phiên hỗ trợ từ 1 đến ${AI_STUDY_QUESTION_COUNT.max} câu; phiên sẽ dùng ${target} câu.` } : {}) };
+  }
+
+  const candidates: Array<{ value: number; index: number }> = [];
+  const alternatives = cleaned.match(new RegExp(`(${studyNumberPattern})\\s+(?:hay|or)\\s+(${studyNumberPattern})\\s+(?:câu(?:\\s+hỏi)?|questions?)(?=$|[^\\p{L}\\p{N}])`, 'iu'));
+  if (alternatives && !/(?:thôi|ý mình là|sửa lại|đổi|thay vì|mà|actually|instead|rather|change(?: it)? to|make it)/iu.test(cleaned.slice((alternatives.index ?? 0) + alternatives[0].length))) {
+    const candidates = [parseStudyNumber(alternatives[1]!), parseStudyNumber(alternatives[2]!)]
+      .filter((value): value is number => value !== undefined && Number.isSafeInteger(value));
+    return { status: 'CLARIFY', ...(candidates.length ? { candidates } : {}) };
+  }
+
+  for (const match of cleaned.matchAll(studyCountPattern)) {
+    const value = match[1] ? parseStudyNumber(match[1]) : undefined;
+    if (value === undefined) continue;
+    candidates.push({ value, index: match.index ?? 0 });
+  }
+  let requested: number | undefined;
+  if (candidates.length > 1) {
+    const values = new Set(candidates.map(candidate => candidate.value));
+    const prefix = cleaned.slice(0, candidates.at(-1)!.index + 1);
+    const corrected = /(?:thôi|ý mình là|sửa lại|đổi|thay vì|mà|actually|instead|rather|change(?: it)? to|make it)/iu.test(prefix);
+    if (values.size > 1 && !corrected) return { status: 'CLARIFY', candidates: [...values] };
+    requested = candidates.at(-1)!.value;
+  } else {
+    requested = candidates[0]?.value;
+  }
+
+  if (stopRequested) return { status: 'STOP' };
+
+  if (requested !== undefined) {
+    if (!Number.isSafeInteger(requested)) return { status: 'CLARIFY' };
+    const target = Math.max(AI_STUDY_QUESTION_COUNT.min, Math.min(AI_STUDY_QUESTION_COUNT.max, requested));
+    return { status: 'RESOLVED', questionTarget: target, depth, countSource: 'TEXT',
+      ...(target !== requested ? { limitNotice: `Mỗi phiên hỗ trợ từ 1 đến ${AI_STUDY_QUESTION_COUNT.max} câu; phiên sẽ dùng ${target} câu.` } : {}) };
+  }
+  const preferredDepth = depth ?? options.preferredDepth;
+  if (preferredDepth) return { status: 'RESOLVED', questionTarget: AI_STUDY_DEPTH_PRESETS[preferredDepth].questionTarget,
+    ...(depth ? { depth } : {}), countSource: depth ? 'DEPTH_PRESET' : 'PREFERENCE' };
+  return { status: 'RESOLVED', ...(depth ? { depth } : {}), countSource: 'DEFAULT' };
+}
 
 const command = { ...v1, requestId: uuid, expectedRevision: revision };
 const commandV2 = { schemaVersion: z.literal(2), requestId: uuid, expectedRevision: revision };
@@ -648,6 +766,7 @@ export const aiStudySessionStartV2Schema = z.object({
   ...commandV2,
   goal: learnerText,
   depth: aiStudyDepthV1Schema.optional(),
+  questionCount: z.number().int().min(AI_STUDY_QUESTION_COUNT.min).max(AI_STUDY_QUESTION_COUNT.max).optional(),
   sourceRefs: companionContextRefsSchema.optional(),
 }).strict();
 export const aiStudySessionStartRequestSchema = z.union([aiStudySessionStartV1Schema, aiStudySessionStartV2Schema]);
@@ -675,27 +794,33 @@ export type AiStudySessionNextV2 = z.infer<typeof aiStudySessionNextV2Schema>;
 export type AiStudySessionFinishV2 = z.infer<typeof aiStudySessionFinishV2Schema>;
 
 export const aiStudyAgendaItemV2Schema = z.object({
-  index: z.number().int().min(1).max(10),
+  index: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
   topic: text(200),
   evidenceMode: aiStudyEvidenceModeV1Schema,
+  sourceRefIds: refIds.optional(),
 }).strict();
 export type AiStudyAgendaItemV2 = z.infer<typeof aiStudyAgendaItemV2Schema>;
 
+export const aiStudyQuestionDifficultyV1Schema = z.enum(['BASIC', 'APPLICATION']);
+export const aiStudyQuestionTypeV1Schema = z.enum(['RECALL', 'DISTINCTION', 'SCENARIO', 'CODE']);
 export const aiStudyQuizItemV1Schema = z.object({
   id: uuid,
-  index: z.number().int().min(1).max(10),
+  index: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
+  agendaIndex: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max).optional(),
   prompt: text(2_000),
   choices: z.array(text(500)).length(4),
   correctIndex: z.number().int().min(0).max(3),
   explanation: text(2_000),
   focusConcept: text(240),
+  difficulty: aiStudyQuestionDifficultyV1Schema.optional(),
+  questionType: aiStudyQuestionTypeV1Schema.optional(),
   sourceRefIds: refIds.optional(),
 }).strict();
 export type AiStudyQuizItemV1 = z.infer<typeof aiStudyQuizItemV1Schema>;
 
 export const aiStudyQuizAnswerRecordV1Schema = z.object({
   questionId: uuid,
-  index: z.number().int().min(1).max(10),
+  index: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
   selectedIndex: z.number().int().min(0).max(3),
   isCorrect: z.boolean(),
   focusConcept: text(240),
@@ -713,29 +838,51 @@ export const aiStudyQuizCurrentAnswerV1Schema = z.object({
 export type AiStudyQuizCurrentAnswerV1 = z.infer<typeof aiStudyQuizCurrentAnswerV1Schema>;
 
 export const aiStudyQuizProgressV1Schema = z.object({
-  answeredCount: z.number().int().min(0).max(10),
-  correctCount: z.number().int().min(0).max(10),
-  totalCount: z.number().int().min(1).max(10),
-  answeredQuestionIds: z.array(uuid).max(10),
+  answeredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  correctCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  totalCount: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
+  answeredQuestionIds: z.array(uuid).max(AI_STUDY_QUESTION_COUNT.max),
 }).strict();
 export type AiStudyQuizProgressV1 = z.infer<typeof aiStudyQuizProgressV1Schema>;
+
+export const aiStudyQuizSummaryTopicV1Schema = z.object({
+  focusConcept: text(240),
+  totalCount: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
+  answeredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  correctCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  wrongCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  unansweredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  sourceRefIds: refIds.optional(),
+}).strict();
+export const aiStudyQuizSummaryV1Schema = z.object({
+  targetCount: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
+  answeredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  correctCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  wrongCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  unansweredCount: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  topics: z.array(aiStudyQuizSummaryTopicV1Schema).max(AI_STUDY_QUESTION_COUNT.max),
+}).strict();
+export type AiStudyQuizSummaryV1 = z.infer<typeof aiStudyQuizSummaryV1Schema>;
 
 export const aiStudyStateV2Schema = z.object({
   schemaVersion: z.literal(2),
   depth: aiStudyDepthV1Schema,
   evidenceMode: aiStudyEvidenceModeV1Schema,
-  questionTarget: z.number().int().min(1).max(10),
-  currentQuestionIndex: z.number().int().min(0).max(10),
-  completedQuestionIds: z.array(uuid).max(10),
+  questionTarget: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max),
+  countSource: studyCountSource.optional(),
+  limitNotice: text(200).optional(),
+  sourceArtifact: z.object({ artifactId: uuid, revision, resultHash: hash }).strict().optional(),
+  currentQuestionIndex: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max),
+  completedQuestionIds: z.array(uuid).max(AI_STUDY_QUESTION_COUNT.max),
   currentQuestionAttemptCount: z.number().int().min(0).max(2),
-  agenda: z.array(aiStudyAgendaItemV2Schema).min(1).max(10),
+  agenda: z.array(aiStudyAgendaItemV2Schema).min(1).max(AI_STUDY_QUESTION_COUNT.max),
   selectedSources: z.array(companionContextRefSchema).max(5).optional(),
   resolvedItemIds: z.array(identifier).max(60).optional(),
   coverageNotes: z.array(text(300)).max(8).optional(),
-  selfExplanations: z.array(z.object({ questionId: uuid, note: text(2_000) }).strict()).max(10).optional(),
+  selfExplanations: z.array(z.object({ questionId: uuid, note: text(2_000) }).strict()).max(AI_STUDY_QUESTION_COUNT.max).optional(),
   quizMode: z.literal('BATCH_MCQ_V1').optional(),
-  quizItems: z.array(aiStudyQuizItemV1Schema).min(5).max(10).optional(),
-  quizAnswers: z.array(aiStudyQuizAnswerRecordV1Schema).max(10).optional(),
+  quizItems: z.array(aiStudyQuizItemV1Schema).min(1).max(AI_STUDY_QUESTION_COUNT.max).optional(),
+  quizAnswers: z.array(aiStudyQuizAnswerRecordV1Schema).max(AI_STUDY_QUESTION_COUNT.max).optional(),
   aiDeepAnalysisByQuestionId: z.record(uuid, text(4_000)).optional(),
 }).strict();
 export type AiStudyStateV2 = z.infer<typeof aiStudyStateV2Schema>;
@@ -745,15 +892,18 @@ export const aiStudySessionViewV1Schema = z.object({
   ...scopedRef, status: z.enum(['ACTIVE', 'COMPLETED', 'CANCELLED', 'EXPIRED', 'REVOKED']), stage: studyStage,
   goal: learnerText.optional(), expiresAt: timestamp, question: question.extend({ id: uuid }).strict().optional(),
   feedback: answerText.optional(), hint: text(2_000).optional(), explanation: answerText.optional(), summary: answerText.optional(),
+  quizSummary: aiStudyQuizSummaryV1Schema.optional(),
   pendingTurnId: uuid.optional(),
   sessionVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   depth: aiStudyDepthV1Schema.optional(),
+  countSource: studyCountSource.optional(),
+  limitNotice: text(200).optional(),
   evidenceMode: aiStudyEvidenceModeV1Schema.optional(),
-  questionTarget: z.number().int().min(1).max(10).optional(),
-  currentQuestionIndex: z.number().int().min(0).max(10).optional(),
-  completedQuestionIds: z.array(uuid).max(10).optional(),
+  questionTarget: z.number().int().min(1).max(AI_STUDY_QUESTION_COUNT.max).optional(),
+  currentQuestionIndex: z.number().int().min(0).max(AI_STUDY_QUESTION_COUNT.max).optional(),
+  completedQuestionIds: z.array(uuid).max(AI_STUDY_QUESTION_COUNT.max).optional(),
   currentQuestionAttemptCount: z.number().int().min(0).max(2).optional(),
-  agenda: z.array(aiStudyAgendaItemV2Schema).max(10).optional(),
+  agenda: z.array(aiStudyAgendaItemV2Schema).max(AI_STUDY_QUESTION_COUNT.max).optional(),
   coverageNotes: z.array(text(300)).max(8).optional(),
   quizMode: z.literal('BATCH_MCQ_V1').optional(),
   currentAnswer: aiStudyQuizCurrentAnswerV1Schema.optional(),
@@ -761,7 +911,8 @@ export const aiStudySessionViewV1Schema = z.object({
   hasAiAnalysis: z.boolean().optional(),
 }).strict().refine((view) => (view.stage === 'REVEALED' || (view.explanation === undefined && view.currentAnswer === undefined))
   && (view.status === 'ACTIVE' || view.status === 'COMPLETED' || (view.goal === undefined && view.question === undefined
-    && view.feedback === undefined && view.hint === undefined && view.explanation === undefined
+    && view.feedback === undefined && view.hint === undefined && view.explanation === undefined && view.quizSummary === undefined
+    && view.countSource === undefined && view.limitNotice === undefined
     && view.summary === undefined && view.pendingTurnId === undefined && view.agenda === undefined && view.coverageNotes === undefined
     && view.quizMode === undefined && view.currentAnswer === undefined && view.quizProgress === undefined && view.hasAiAnalysis === undefined)));
 export type AiStudySessionViewV1 = z.infer<typeof aiStudySessionViewV1Schema>;
@@ -991,6 +1142,29 @@ export const aiPreferencesQuerySchema = z.object({
   schemaVersion: z.enum(['1', '2']).optional(),
 }).strict();
 
+export const aiPendingClarificationV1Schema = z.object({
+  rootTurnId: uuid,
+  questionTurnId: uuid,
+  revision,
+  field: companionClarificationFieldSchema,
+  round: z.number().int().min(1).max(2),
+  resolvedFields: z.array(companionClarificationFieldSchema).max(2)
+    .refine((fields) => new Set(fields).size === fields.length),
+  answerTurnIds: z.array(uuid).max(2).refine((ids) => new Set(ids).size === ids.length),
+  selectionEpoch: revision,
+  contextHash: hash,
+  options: z.array(z.object({ id: uuid, label: text(200), value: text(1_000) }).strict()).max(1),
+  optionsHash: hash,
+  status: z.enum(['OPEN', 'PROCESSING']),
+  responseTurnId: uuid.optional(),
+  expiresAt: timestamp,
+}).strict().superRefine((pending, context) => {
+  if (pending.status === 'PROCESSING' && (!pending.responseTurnId || pending.answerTurnIds.at(-1) !== pending.responseTurnId)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['responseTurnId'], message: 'Processing clarification requires its accepted response turn' });
+  }
+});
+export type AiPendingClarificationV1 = z.infer<typeof aiPendingClarificationV1Schema>;
+
 export const aiConversationWorkingStateV1Schema = z.object({
   ...v1,
   workingRevision: revision,
@@ -1030,5 +1204,6 @@ export const aiConversationWorkingStateV1Schema = z.object({
   }).strict()).max(10),
   workflowMode: z.enum(['CHAT', 'ROADMAP']).optional(),
   roadmapWorkflow: roadmapWorkflowV1Schema.optional(),
+  pendingClarification: aiPendingClarificationV1Schema.optional(),
 }).strict();
 export type AiConversationWorkingStateV1 = z.infer<typeof aiConversationWorkingStateV1Schema>;

@@ -6,7 +6,7 @@ import { AgentChatTimeline } from './agent-chat-timeline';
 import type { AgentChatTimelineProps } from './agent-chat-timeline';
 import { RoadmapWorkflowCard } from './roadmap-workflow-card';
 import { CompanionMarkdown, formatCompanionDisplayText } from './companion-markdown';
-import { CriterionVerificationSection, canRevealCoachExplanation, canRespondToStudyStage, legacyFocusSourceLabel, readUnifiedWorkspaceFocus, readUnifiedWorkspaceFocusOutcome, safeFocusErrorMessage, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
+import { CriterionVerificationSection, canRevealCoachExplanation, canRespondToStudyStage, legacyFocusSourceLabel, readUnifiedWorkspaceFocus, readUnifiedWorkspaceFocusOutcome, safeFocusErrorMessage, studyQuizTopicResultLabel, studyResponseActionLabel, studySummaryAction } from './unified-workspace-focus';
 import { operatorOutcomeMessage, operatorTaskNeedsRecovery, operatorVisibleStatus } from './learning-operator-state';
 import {
   resolveWorkspaceHeaderTitle,
@@ -143,6 +143,12 @@ describe('unified focus readback', () => {
     } as AiStudySessionViewV1;
     expect(studySummaryAction(session)).toEqual({ sessionId: focus.id, summary: 'Tổng kết phiên ôn tập.' });
     expect(studySummaryAction({ ...session, status: 'ACTIVE' })).toBeNull();
+  });
+
+  it('describes one correct answer as a result from this session, not mastery', () => {
+    expect(studyQuizTopicResultLabel({ correctCount: 1, wrongCount: 0, unansweredCount: 0 })).toBe('Đúng trong phiên này');
+    expect(studyQuizTopicResultLabel({ correctCount: 1, wrongCount: 1, unansweredCount: 0 })).toBe('Cần luyện thêm');
+    expect(studyQuizTopicResultLabel({ correctCount: 0, wrongCount: 0, unansweredCount: 1 })).toBe('Chưa kiểm tra đủ');
   });
 });
 

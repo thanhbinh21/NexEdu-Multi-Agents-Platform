@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   applyBatchQuizOutput,
   applyCoachOutput,
+  adaptBatchQuizOrder,
   buildDeterministicBatchSummary,
   coachMessages,
   nextStudyStage,
@@ -361,6 +362,14 @@ describe('Study Coach stage and source authority', () => {
     expect(summary).toContain('1/2');
     expect(summary).toContain(batch.items[1]!.focusConcept);
     expect(summary).toContain(batch.items[0]!.focusConcept);
+    const summaryView = projectStudySession({ ...analyzedSession, status: 'COMPLETED', stage: 'SUMMARY', summary } as AiStudySession);
+    expect(summaryView.quizSummary).toMatchObject({
+      targetCount: 5, answeredCount: 2, correctCount: 1, wrongCount: 1, unansweredCount: 3,
+      topics: expect.arrayContaining([
+        expect.objectContaining({ focusConcept: batch.items[0]!.focusConcept, wrongCount: 1, unansweredCount: 0 }),
+        expect.objectContaining({ focusConcept: batch.items[1]!.focusConcept, correctCount: 1, unansweredCount: 0 }),
+      ]),
+    });
 
     // Cancelled/Expired/Revoked scrubs all batch fields
     const cancelledView = projectStudySession(analyzedSession, 'CANCELLED');
@@ -398,5 +407,87 @@ describe('Study Coach stage and source authority', () => {
       limitations: [],
     }, [refId, extRefId], { evidenceMode: 'MIXED', questionTarget: 5 });
     expect(dedupBatch.sourceRefIds).toEqual([extRefId, refId]);
+  });
+
+  it('accepts and preserves the exact requested batch size from 1 through 20', () => {
+    const refId = randomUUID();
+    for (const questionTarget of [1, 3, 5, 8, 10, 15, 20]) {
+      const questions = Array.from({ length: questionTarget }, (_, idx) => ({
+        agendaIndex: idx + 1,
+        prompt: `Distinct question ${questionTarget}-${idx + 1}`,
+        choices: ['A. First', 'B. Second', 'C. Third', 'D. Fourth'],
+        correctIndex: idx % 4,
+        explanation: `Reason ${idx + 1}`,
+        focusConcept: `Concept ${idx + 1}`,
+        difficulty: idx % 2 ? 'APPLICATION' as const : 'BASIC' as const,
+        questionType: idx % 2 ? 'SCENARIO' as const : 'RECALL' as const,
+        sourceRefIds: [refId],
+      }));
+      const result = applyBatchQuizOutput({ schemaVersion: 1, questions, sourceRefIds: [refId], limitations: [] }, [refId], {
+        evidenceMode: 'CATALOG', questionTarget,
+      });
+      expect(result.items).toHaveLength(questionTarget);
+      expect(result.items.map(item => item.index)).toEqual(Array.from({ length: questionTarget }, (_, idx) => idx + 1));
+    }
+    const metaQuestion = {
+      prompt: 'How should the Study Coach ask one question at a time?',
+      choices: ['A. One', 'B. Two', 'C. Three', 'D. Four'],
+      correctIndex: 0,
+      explanation: 'It controls pacing.',
+      focusConcept: 'Study Coach pacing',
+    };
+    expect(() => applyBatchQuizOutput({ schemaVersion: 1, questions: [metaQuestion], sourceRefIds: [], limitations: [] }, [], {
+      evidenceMode: 'GENERAL', questionTarget: 1,
+    })).toThrow();
+  });
+
+  it('reorders only unopened questions using the latest answer and carries each question source with it', () => {
+    const questionIds = Array.from({ length: 4 }, () => randomUUID());
+    const sourceRefs = Array.from({ length: 4 }, () => randomUUID());
+    const quizItems = [
+      { id: questionIds[0]!, index: 1, agendaIndex: 1, prompt: 'Q1', choices: ['A', 'B', 'C', 'D'], correctIndex: 0,
+        explanation: 'E1', focusConcept: 'Redis TTL', difficulty: 'BASIC' as const, questionType: 'RECALL' as const, sourceRefIds: [sourceRefs[0]!] },
+      { id: questionIds[1]!, index: 2, agendaIndex: 2, prompt: 'Q2', choices: ['A', 'B', 'C', 'D'], correctIndex: 0,
+        explanation: 'E2', focusConcept: 'Redis eviction', difficulty: 'BASIC' as const, questionType: 'RECALL' as const, sourceRefIds: [sourceRefs[1]!] },
+      { id: questionIds[2]!, index: 3, agendaIndex: 3, prompt: 'Q3', choices: ['A', 'B', 'C', 'D'], correctIndex: 0,
+        explanation: 'E3', focusConcept: 'Redis TTL', difficulty: 'BASIC' as const, questionType: 'SCENARIO' as const, sourceRefIds: [sourceRefs[2]!] },
+      { id: questionIds[3]!, index: 4, agendaIndex: 4, prompt: 'Q4', choices: ['A', 'B', 'C', 'D'], correctIndex: 0,
+        explanation: 'E4', focusConcept: 'Redis eviction', difficulty: 'APPLICATION' as const, questionType: 'CODE' as const, sourceRefIds: [sourceRefs[3]!] },
+    ];
+    const state = {
+      schemaVersion: 2 as const, depth: 'STANDARD' as const, evidenceMode: 'CATALOG' as const, questionTarget: 4,
+      currentQuestionIndex: 1, completedQuestionIds: [questionIds[0]!], currentQuestionAttemptCount: 1,
+      agenda: quizItems.map(item => ({ index: item.index, topic: item.focusConcept, evidenceMode: 'CATALOG' as const,
+        sourceRefIds: item.sourceRefIds })),
+      quizMode: 'BATCH_MCQ_V1' as const, quizItems,
+      quizAnswers: [{ questionId: questionIds[0]!, index: 1, selectedIndex: 1, isCorrect: false,
+        focusConcept: 'Redis TTL', answeredAt: new Date().toISOString() }],
+    };
+
+    const adapted = adaptBatchQuizOrder(state);
+    expect(adapted.quizItems?.map(item => item.id)).toEqual([questionIds[0], questionIds[2], questionIds[1], questionIds[3]]);
+    expect(adapted.quizItems?.map(item => item.index)).toEqual([1, 2, 3, 4]);
+    expect(adapted.quizItems?.map(item => item.agendaIndex)).toEqual([1, 2, 3, 4]);
+    expect(adapted.agenda.map(item => item.sourceRefIds?.[0])).toEqual([sourceRefs[0], sourceRefs[2], sourceRefs[1], sourceRefs[3]]);
+    expect(adapted.completedQuestionIds).toEqual([questionIds[0]]);
+    expect(adapted.quizAnswers?.[0]?.questionId).toBe(questionIds[0]);
+
+    const afterCorrect = adaptBatchQuizOrder({ ...state, quizAnswers: [{ ...state.quizAnswers[0]!, isCorrect: true }] });
+    expect(afterCorrect.quizItems?.map(item => item.id)).toEqual([questionIds[0], questionIds[3], questionIds[2], questionIds[1]]);
+    expect(afterCorrect.agenda.map(item => item.sourceRefIds?.[0])).toEqual([sourceRefs[0], sourceRefs[3], sourceRefs[2], sourceRefs[1]]);
+  });
+
+  it('keeps the requested one-question batch instead of applying the old five-question floor', () => {
+    const question = {
+      prompt: 'Question 1?',
+      choices: ['A. First', 'B. Second', 'C. Third', 'D. Fourth'],
+      correctIndex: 0,
+      explanation: 'The first choice follows the stated rule.',
+      focusConcept: 'Concept 1',
+    };
+    const batch = applyBatchQuizOutput({ schemaVersion: 1, questions: [question], sourceRefIds: [], limitations: [] }, [], {
+      evidenceMode: 'GENERAL', questionTarget: 1,
+    });
+    expect(batch.items).toHaveLength(1);
   });
 });

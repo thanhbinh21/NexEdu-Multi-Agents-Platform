@@ -5,7 +5,8 @@ import {
   aiStudySessionFinishV2Schema, aiStudySessionHintV1Schema, aiStudySessionNextV2Schema, aiStudySessionResponseV1Schema,
   aiStudySessionRevealV1Schema, aiStudySessionStageV1Schema, aiStudySessionStartRequestSchema, aiStudySessionStartV1Schema,
   aiStudyStateV2Schema, aiBackgroundJobV4Schema, childTaskBindingV1Schema, companionContextRefsSchema, orderedRoadmapGroups,
-  type AiContextPacketV1, type AiRunDecisionV1, type AiRunDecisionV2, type AiStudyDepthV1, type AiStudyEvidenceModeV1, type AiStudySessionCancelV1,
+  resolveStudyCount, type AiContextPacketV1, type AiRunDecisionV1, type AiRunDecisionV2, type AiStudyDepthV1, type AiStudyEvidenceModeV1,
+  type AiStudyPlanV1, type AiStudySessionCancelV1,
   type AiStudySessionFinishV2, type AiStudySessionHintV1, type AiStudySessionNextV2, type AiStudySessionResponseV1,
   type AiStudySessionRevealV1, type AiStudySessionStartRequest, type AiStudySessionViewV1, type AiStudyStateV2,
   type AiBackgroundJob, type CompanionContextRef, type CompanionDraftAnswer, type CompanionKnowledgeBundle,
@@ -19,12 +20,14 @@ import { extractQueryConceptTokens } from './companion-grounding.js';
 import type { CompanionLease } from './companion.service.js';
 import { UnifiedCompanionService, persistUnifiedInvocation, type PriorStudyAnalysis, type StudyHandoffContext } from './unified-companion.service.js';
 import { publicRoadmapSnapshotFingerprint } from './unified-context.js';
+import { selectPersonalizationScope } from './unified-context.js';
 import { persistStudyMemory } from './study-memory.js';
 import { backgroundJobMatches } from '../learning-operator/jobs/background-job-claim.js';
 import { AiCapabilityError } from '../capabilities/ai-capability.service.js';
 import {
   applyBatchQuizOutput,
   applyCoachOutput,
+  adaptBatchQuizOrder,
   buildDeterministicBatchSummary,
   coachBatchMessages,
   coachMessages,
@@ -74,15 +77,36 @@ function studyGoalConcepts(goal: string): string[][] {
     .filter(tokens => tokens.length > 0);
 }
 
-function splitGoalConcepts(goal: string, targetCount: number, fallbackTitles: string[]): string[] {
-  const rawParts = goalSegments(goal);
+function cleanStudyAgendaGoal(goal: string): string {
+  const numberWords = '(?:\\d+(?:[.,]\\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười(?:\\s+(?:một|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín))?|hai\\s+mươi)';
+  return goal.normalize('NFKC')
+    .replace(/```[\s\S]*?```/gu, ' ').replace(/`[^`]*`/gu, ' ')
+    .replace(/^\s*(?:please\s+)?(?:give|generate|create|ask)\s+me\s+/iu, '')
+    .replace(new RegExp(`(?:^|[,;\\s])(?:${numberWords})\\s+(?:chủ\\s+đề|topics?)\\s*[,;]?\\s*mỗi\\s+(?:chủ\\s+đề|topic)\\s+(?:${numberWords})\\s+câu(?:\\s+hỏi)?(?=$|[^\\p{L}\\p{N}])`, 'giu'), ' ')
+    .replace(/(?:mỗi\s+lần\s+(?:một|1)\s+câu(?:\s+hỏi)?|(?:ask\s+(?:me\s+)?)?(?:one|a|1)\s+question\s+(?:at\s+a\s+time|per\s+(?:turn|message)))/giu, ' ')
+    .replace(new RegExp(`(?:^|[,;\\s])(?:${numberWords})\\s+câu(?:\\s+hỏi)?(?:\\s+trắc\\s+nghiệm)?(?=$|[^\\p{L}\\p{N}])`, 'giu'), ' ')
+    .replace(new RegExp(`(?:^|[,;\\s])(?:${numberWords})\\s+(?:(?:multiple[- ]choice|MCQ)\\s+)?(?:questions?|quizzes?)(?=$|[^\\p{L}\\p{N}])`, 'giu'), ' ')
+    .replace(/\b(?:with|using|với|cùng)\s+(?:the\s+)?study\s+coach\b/giu, ' ')
+    .replace(/^\s*(?:please\s+)?(?:ôn\s+tập|luyện\s+tập|review|practice|study|quiz|test)(?:\s+me)?\s+(?:(?:on|about|về)\s+)?/iu, '')
+    .replace(/^\s*(?:on|about|về)\s+/iu, '')
+    .replace(/\b(?:in|for)\s+\d+\s+minutes?\b/giu, ' ')
+    .replace(/(?:ôn\s+)?\d+\s*(?:phút|minutes?)/giu, ' ')
+    .replace(/[,;]\s*(?:do not|don't|never|không|đừng)\s+(?:show|reveal|give|hiện|đưa|tiết lộ)\s+(?:the\s+)?(?:answers?|đáp án)(?:\s+(?:before|until|trước khi)[^,;]*)?\.?\s*$/iu, '')
+    .replace(/[,:;!?]+|\.(?=\s|$)/gu, ' ')
+    .replace(/\s+(?:with|using|với|cùng|and|và)\s*$/iu, '')
+    .replace(/\s+/gu, ' ').trim();
+}
+
+export function splitGoalConcepts(goal: string, targetCount: number, fallbackTitles: string[]): string[] {
+  const cleanGoal = cleanStudyAgendaGoal(goal);
+  const rawParts = goalSegments(cleanGoal).filter(part => !/^(?:the\s+)?study\s+coach$/iu.test(part));
   const pool = [...new Set([...rawParts, ...fallbackTitles])];
   const result: string[] = [];
   for (let i = 0; i < targetCount; i++) {
-    const topic = pool[i % Math.max(1, pool.length)] ?? goal;
+    const topic = pool[i % Math.max(1, pool.length)] ?? (cleanGoal || 'Chủ đề ôn tập');
     result.push(topic.slice(0, 200));
   }
-  return result.length ? result : [goal.slice(0, 200)];
+  return result.length ? result : [cleanGoal.slice(0, 200) || 'Chủ đề ôn tập'];
 }
 
 function containsTokenPhrase(tokens: string[], phrase: string[]): boolean {
@@ -131,6 +155,20 @@ function packetSourcesV2(packet: AiContextPacketV1, state: AiStudyStateV2) {
     refs: state.selectedSources ?? v2StoredRefs(state.resolvedItemIds?.slice(0, 5).map(id => ({ kind: 'ITEM' as const, id }))),
     hash: serviceBodyHash({ version: 2, evidenceMode: state.evidenceMode, passages: [...items.entries()].sort(([a], [b]) => a.localeCompare(b)) }),
   };
+}
+
+function bindBatchAgendaToPacket(agenda: AiStudyStateV2['agenda'], packet: AiContextPacketV1): AiStudyStateV2['agenda'] {
+  return agenda.map(item => {
+    if (item.evidenceMode === 'GENERAL') return item;
+    const topicTokenSets = studyGoalConcepts(item.topic);
+    const sourceRefIds = packet.passages.filter(passage => {
+      if (passage.sourceRef.sourceOwner !== 'CATALOG' || !passage.text) return false;
+      const passageTokens = new Set(extractQueryConceptTokens(passage.text));
+      return topicTokenSets.some(tokens => tokens.length > 0 && tokens.every(token => passageTokens.has(token)));
+    }).map(passage => passage.sourceRef.refId);
+    if (!sourceRefIds.length) throw operatorError('SOURCE_UNAVAILABLE', 409);
+    return { ...item, sourceRefIds: [...new Set(sourceRefIds)].slice(0, 12) };
+  });
 }
 
 function completed(session: AiStudySession, dispatchState: StudyOutcome['dispatchState']): StudyOutcome {
@@ -201,6 +239,7 @@ export class StudySessionService {
     inputRefs: CompanionContextRef[] | undefined,
     signal: AbortSignal,
     analysisArtifactId?: string,
+    studyPlan?: AiStudyPlanV1,
   ): Promise<{
     depth: AiStudyDepthV1;
     questionTarget: number;
@@ -211,23 +250,32 @@ export class StudySessionService {
     resolvedItemIds: string[];
     agenda: AiStudyStateV2['agenda'];
     coverageNotes: string[];
+    countSource: AiStudyPlanV1['countSource'];
+    limitNotice?: string;
     hash: string;
   }> {
-    let depth: AiStudyDepthV1 = depthInput ?? 'STANDARD';
-    if (!depthInput && typeof this.db.aiLearnerPreference?.findFirst === 'function') {
+    let depth: AiStudyDepthV1 = studyPlan?.depth ?? depthInput ?? 'STANDARD';
+    let hasPreferredDepth = false;
+    if (!studyPlan?.depth && !depthInput && typeof this.db.aiLearnerPreference?.findFirst === 'function') {
       const depthRow = await this.db.aiLearnerPreference.findFirst({
         where: { ownerId: actor.userId, kind: 'STUDY_DEPTH', tombstonedAt: null, expiresAt: { gt: new Date() } },
       }).catch(() => null);
       if (depthRow && (depthRow.value === 'SIMPLE' || depthRow.value === 'STANDARD' || depthRow.value === 'DETAILED')) {
         depth = depthRow.value;
+        hasPreferredDepth = true;
       }
     }
     const preset = AI_STUDY_DEPTH_PRESETS[depth];
+    const questionTarget = studyPlan?.questionTarget ?? preset.questionTarget;
+    const countSource = studyPlan?.questionTarget ? studyPlan.countSource
+      : studyPlan?.depth ? studyPlan.countSource : hasPreferredDepth ? 'PREFERENCE' : studyPlan?.countSource ?? 'DEFAULT';
+    const limitNotice = studyPlan?.limitNotice;
     // The verified report supplies the quiz material unless the learner also selected catalog sources.
     if (analysisArtifactId && !inputRefs?.length) {
       return {
-        depth, ...preset, evidenceMode: 'GENERAL', contextRefs: [], resolvedItemIds: [], coverageNotes: [],
-        agenda: splitGoalConcepts(goal, preset.questionTarget, []).map((topic, i) => ({ index: i + 1, topic, evidenceMode: 'GENERAL' })),
+        depth, questionTarget, maxResponses: questionTarget, maxGenerates: preset.maxGenerates, countSource,
+        ...(limitNotice ? { limitNotice } : {}), evidenceMode: 'GENERAL', contextRefs: [], resolvedItemIds: [], coverageNotes: [],
+        agenda: splitGoalConcepts(goal, questionTarget, []).map((topic, i) => ({ index: i + 1, topic, evidenceMode: 'GENERAL' })),
         hash: serviceBodyHash({ version: 2, analysisArtifactId }),
       };
     }
@@ -332,7 +380,7 @@ export class StudySessionService {
       }
     }
 
-    const agendaTopics = splitGoalConcepts(goal, preset.questionTarget, fallbackTitles);
+    const agendaTopics = splitGoalConcepts(goal, questionTarget, fallbackTitles);
     const agenda = agendaTopics.map((topic, idx) => {
       if (evidenceMode !== 'MIXED') return { index: idx + 1, topic, evidenceMode };
       const topicConcepts = studyGoalConcepts(topic);
@@ -352,9 +400,11 @@ export class StudySessionService {
     });
     return {
       depth,
-      questionTarget: preset.questionTarget,
-      maxResponses: preset.maxResponses,
+      questionTarget,
+      maxResponses: questionTarget,
       maxGenerates: preset.maxGenerates,
+      countSource,
+      ...(limitNotice ? { limitNotice } : {}),
       evidenceMode,
       contextRefs,
       resolvedItemIds,
@@ -435,11 +485,17 @@ export class StudySessionService {
       return this.replay(actor, conversationId, previous);
     }
     const isStartV2 = kind === 'START' && 'schemaVersion' in request && request.schemaVersion === 2;
+    const countResolution = isStartV2 && 'goal' in request
+      ? resolveStudyCount(request.goal, { ...('questionCount' in request && request.questionCount !== undefined ? { questionCount: request.questionCount } : {}),
+        ...('depth' in request && request.depth ? { depth: request.depth } : {}) })
+      : undefined;
+    if (countResolution && countResolution.status !== 'RESOLVED') throw operatorError('INVALID_INPUT', 400);
+    const studyPlan = countResolution?.status === 'RESOLVED' ? countResolution : undefined;
     const selectedV1 = kind === 'START' && !isStartV2 && 'goal' in request
       ? await this.sources(actor, request.goal, request.sourceRefs, AbortSignal.timeout(10_000))
       : undefined;
     const selectedV2 = isStartV2 && 'goal' in request
-      ? await this.sourcesV2(actor, request.goal, request.depth, request.sourceRefs, AbortSignal.timeout(10_000))
+      ? await this.sourcesV2(actor, request.goal, request.depth, request.sourceRefs, AbortSignal.timeout(10_000), undefined, studyPlan)
       : undefined;
     let validatedHash: string | undefined;
     if (id && kind === 'RESPOND') {
@@ -514,6 +570,8 @@ export class StudySessionService {
             depth: selectedV2.depth,
             evidenceMode: selectedV2.evidenceMode,
             questionTarget: selectedV2.questionTarget,
+            countSource: selectedV2.countSource,
+            ...(selectedV2.limitNotice ? { limitNotice: selectedV2.limitNotice } : {}),
             currentQuestionIndex: 0,
             completedQuestionIds: [],
             currentQuestionAttemptCount: 0,
@@ -561,7 +619,7 @@ export class StudySessionService {
               currentQuestionAttemptCount: 1,
               completedQuestionIds: existingV2State.completedQuestionIds.includes(currentItem.id)
                 ? existingV2State.completedQuestionIds
-                : [...existingV2State.completedQuestionIds, currentItem.id].slice(0, 10),
+                : [...existingV2State.completedQuestionIds, currentItem.id],
               quizAnswers: [
                 ...answers,
                 {
@@ -572,7 +630,7 @@ export class StudySessionService {
                   focusConcept: currentItem.focusConcept,
                   answeredAt: new Date().toISOString(),
                 },
-              ].slice(0, 10),
+              ],
             };
             session = await tx.aiStudySession.update({ where: { id: session.id }, data: {
               stage,
@@ -591,11 +649,13 @@ export class StudySessionService {
             if ('selfExplanation' in request && request.selfExplanation && 'questionId' in request && request.questionId) {
               nextState = {
                 ...nextState,
-                selfExplanations: [...(nextState.selfExplanations ?? []), { questionId: request.questionId, note: request.selfExplanation }].slice(-10),
+                selfExplanations: [...(nextState.selfExplanations ?? []), { questionId: request.questionId, note: request.selfExplanation }].slice(-nextState.questionTarget),
               };
             }
+            if (stage === 'QUESTION') nextState = adaptBatchQuizOrder(nextState);
+            const orderedItems = nextState.quizItems ?? [];
             const nextItem = stage === 'QUESTION'
-              ? (items.find((q) => q.index === nextState.currentQuestionIndex + 1) ?? items[nextState.currentQuestionIndex])
+              ? (orderedItems.find((q) => q.index === nextState.currentQuestionIndex + 1) ?? orderedItems[nextState.currentQuestionIndex])
               : undefined;
             if (stage === 'QUESTION' && nextItem) {
               nextState = {
@@ -660,7 +720,7 @@ export class StudySessionService {
             if (state && kind === 'NEXT' && 'selfExplanation' in request && request.selfExplanation) {
               nextStateUpdate = json({
                 ...state,
-                selfExplanations: [...(state.selfExplanations ?? []), { questionId: request.questionId, note: request.selfExplanation }].slice(-10),
+                selfExplanations: [...(state.selfExplanations ?? []), { questionId: request.questionId, note: request.selfExplanation }].slice(-state.questionTarget),
               });
             }
           }
@@ -731,6 +791,7 @@ export class StudySessionService {
     parentSignal?: AbortSignal,
     handoffContext?: StudyHandoffContext,
     priorAnalysis?: PriorStudyAnalysis,
+    studyPlanOverride?: AiStudyPlanV1,
   ): Promise<{ text: string; sessionId: string }> {
     if (parent.purpose !== 'MAIN' || parent.ownerId !== actor.userId || decision.childKind !== 'STUDY_COACH'
       || !packet.allowedCapabilities.includes('STUDY_COACH') || packet.packetHash !== parent.contextHash
@@ -749,6 +810,10 @@ export class StudySessionService {
     const studyGoal = priorAnalysis
       ? `${priorAnalysis.title} — ${packet.goal}`.slice(0, COMPANION_BOUNDS.textChars)
       : handoffContext ? (decision.goal.trim() || packet.goal) : packet.goal;
+    const countResolution = handoffContext?.studyPlan
+      ? { status: 'RESOLVED' as const, ...handoffContext.studyPlan }
+      : studyPlanOverride ? { status: 'RESOLVED' as const, ...studyPlanOverride } : resolveStudyCount(packet.goal);
+    if (countResolution.status !== 'RESOLVED') throw operatorError('INVALID_INPUT', 400);
     const studyGoalHash = serviceBodyHash(studyGoal);
     const childGoalHash = packet.goalHash;
     const explicitPublicRefs = (packet.selectedSources ?? [])
@@ -762,6 +827,7 @@ export class StudySessionService {
       explicitPublicRefs.length ? explicitPublicRefs : undefined,
       signal,
       analysis?.artifactId,
+      countResolution,
     );
     const coverageNotes = [...selectedV2.coverageNotes];
     if (analysis) {
@@ -772,6 +838,8 @@ export class StudySessionService {
       depth: selectedV2.depth,
       evidenceMode: selectedV2.evidenceMode,
       questionTarget: selectedV2.questionTarget,
+      countSource: selectedV2.countSource,
+      ...(selectedV2.limitNotice ? { limitNotice: selectedV2.limitNotice } : {}),
       currentQuestionIndex: 0,
       completedQuestionIds: [],
       currentQuestionAttemptCount: 0,
@@ -801,6 +869,7 @@ export class StudySessionService {
         }
       }
     }
+    studyState.agenda = bindBatchAgendaToPacket(studyState.agenda, coachPacket);
     const allowedRefs = coachPacket.passages
       .filter(p => (p.sourceRef.sourceOwner === 'CATALOG' || p.sourceRef.sourceOwner === 'EXTERNAL')
         && p.rights.accessScope === 'PUBLIC' && p.rights.exportScope === 'APPROVED'
@@ -808,6 +877,10 @@ export class StudySessionService {
       .map(p => p.sourceRef.refId);
     const learnerProfile = projectPacketPersonalization(packet);
     const routeSet = await this.runtime.routeConsentFor(parent, 'STUDY_TURN');
+    if (learnerProfile.length && (!routeSet.approvedRoutes.length
+      || !routeSet.approvedRoutes.every(route => (route.dataClasses as readonly string[]).includes('OWNER_SCOPED_READ')))) {
+      throw unavailable();
+    }
     const inputHash = serviceBodyHash({
       parent: parent.id,
       epoch: parent.workflowEpoch,
@@ -953,6 +1026,7 @@ export class StudySessionService {
       const batch = applyBatchQuizOutput(view.result, binding.sourceRefIds, {
         evidenceMode: studyState.evidenceMode,
         questionTarget: studyState.questionTarget,
+        agenda: studyState.agenda,
       });
       const firstItem = batch.items[0];
       if (!firstItem) throw operatorError('PROVIDER_RESPONSE_INVALID');
@@ -963,6 +1037,7 @@ export class StudySessionService {
         index: item.index,
         topic: item.focusConcept.slice(0, 200),
         evidenceMode: studyState.agenda[idx]?.evidenceMode ?? studyState.evidenceMode,
+        ...(item.sourceRefIds?.length ? { sourceRefIds: item.sourceRefIds } : {}),
       }));
       const updatedState: AiStudyStateV2 = {
         ...studyState,
@@ -1063,8 +1138,14 @@ export class StudySessionService {
       if (isV2 && !v2State) throw unavailable();
       const stage = aiStudySessionStageV1Schema.parse(session.stage);
       const packetRefs = isV2 ? v2StoredRefs(session.sourceRefs) : publicItems(session.sourceRefs);
+      const review = !run.contextPacket && isV2 && kind === 'START'
+        && selectPersonalizationScope(session.goal).intent === 'PERSONALIZED_REVIEW'
+        ? await this.runtime.personalizationFor(actor, run, session.goal, 'STUDY_TURN') : undefined;
       const packet = run.contextPacket ? aiContextPacketV1Schema.parse(run.contextPacket) :
-        (await this.runtime.buildContext(actor, run, session.goal, packetRefs, boundedSignal)).packet;
+        (await this.runtime.buildContext(actor, run, session.goal, packetRefs, boundedSignal,
+          review?.scopedRead ? { dataClass: 'OWNER_SCOPED_READ',
+            constraints: [...review.preferenceConstraints, ...review.memoryConstraints],
+            preferenceRefs: review.preferenceRefs, personalization: review.personalizationWithMemory } : undefined)).packet;
       if (isV2 && v2State) {
         packetSourcesV2(packet, v2State);
         if (packet.goalHash !== session.goalHash) throw unavailable();
@@ -1084,6 +1165,10 @@ export class StudySessionService {
       if (kind === 'RESPOND' && typeof input.text !== 'string') throw operatorError('INVALID_INPUT');
       const isBatchStart = isV2 && kind === 'START';
       const batchProfile = isBatchStart ? projectPacketPersonalization(packet) : undefined;
+      const batchAgenda = isBatchStart && v2State ? bindBatchAgendaToPacket(v2State.agenda, packet) : undefined;
+      const batchSession = batchAgenda && v2State
+        ? { ...session, studyState: { ...v2State, agenda: batchAgenda } } as AiStudySession
+        : session;
       const priorResponses = isV2 && stage === 'SUMMARY' ? await this.priorResponses(actor, session) : [];
       const specification = isBatchStart
         ? {
@@ -1091,7 +1176,7 @@ export class StudySessionService {
             taskClass: 'STUDY_TURN' as const,
             outputSchemaRef: 'ai.study.batch.v1' as const,
             maxOutputTokens: AI_UNIFIED_LIMITS.childOutputTokens,
-            messages: coachBatchMessages(packet, session, undefined, batchProfile),
+            messages: coachBatchMessages(packet, batchSession, undefined, batchProfile),
           }
         : {
             purpose: 'STUDY' as const,
@@ -1117,6 +1202,7 @@ export class StudySessionService {
         batchResult = applyBatchQuizOutput(result.result, packet.passages.map(p => p.sourceRef.refId), {
           evidenceMode: v2State.evidenceMode,
           questionTarget: v2State.questionTarget,
+          agenda: batchAgenda,
         });
         const firstItem = batchResult.items[0];
         if (!firstItem) throw operatorError('PROVIDER_RESPONSE_INVALID');
@@ -1205,6 +1291,7 @@ export class StudySessionService {
               index: item.index,
               topic: item.focusConcept.slice(0, 200),
               evidenceMode: nextState.agenda[idx]?.evidenceMode ?? nextState.evidenceMode,
+              ...(item.sourceRefIds?.length ? { sourceRefIds: item.sourceRefIds } : {}),
             })),
             quizMode: 'BATCH_MCQ_V1',
             quizItems: batchResult.items,
@@ -1233,13 +1320,13 @@ export class StudySessionService {
           nextState = {
             ...nextState,
             currentQuestionAttemptCount: Math.min(2, nextState.currentQuestionAttemptCount + 1),
-            completedQuestionIds: completedIds.slice(0, 10),
+            completedQuestionIds: completedIds,
           };
         }
         if (current.stage === 'REVEALED' && current.openQuestionId && !nextState.completedQuestionIds.includes(current.openQuestionId)) {
           nextState = {
             ...nextState,
-            completedQuestionIds: [...nextState.completedQuestionIds, current.openQuestionId].slice(0, 10),
+            completedQuestionIds: [...nextState.completedQuestionIds, current.openQuestionId],
           };
         }
         nextStateJson = json(nextState);

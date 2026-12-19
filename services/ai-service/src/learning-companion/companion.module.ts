@@ -129,13 +129,13 @@ function loadCompanionRuntimeConfig(): CompanionRuntimeConfig {
         unified.attachDelegation({
           readSession: (actor, conversationId, id) => study.get(actor, conversationId, id),
           readArtifact: (actor, conversationId, id) => workspace.artifact(actor, conversationId, id),
-          delegate: (actor, run, decision, packet, signal, analysis) => {
+          delegate: (actor, run, decision, packet, signal, analysis, studyPlan) => {
             const normalized = decision.schemaVersion === 2
               ? decision
               : { schemaVersion: 1 as const, kind: 'DELEGATE' as const, childKind: decision.childKind, goal: decision.goal };
             return decision.childKind === 'STUDY_COACH'
-              ? study.delegateFromMain(actor, run, normalized, packet, signal, undefined, analysis)
-              : children.delegate(actor, run, normalized, packet);
+              ? study.delegateFromMain(actor, run, normalized, packet, signal, undefined, analysis, studyPlan)
+              : children.delegate(actor, run, normalized, packet, studyPlan);
           },
           handoffToStudyCoach: (actor, run, decision, packet, handoffContext, signal) =>
             study.delegateFromMain(actor, run, decision, packet, signal, handoffContext),

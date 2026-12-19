@@ -14,6 +14,57 @@ import { isOperatorTaskId } from './learning-operator-state';
 const unifiedFocusKinds = ['session', 'artifact', 'job', 'workflow'] as const;
 
 export type UnifiedWorkspaceFocus = { kind: (typeof unifiedFocusKinds)[number]; id: string };
+
+export function parseStudyQuestionCountInput(value: string): { questionCount?: number; error?: string } {
+  const trimmed = value.trim();
+  if (!trimmed) return {};
+  if (!/^\d+$/u.test(trimmed)) return { error: 'Số câu phải là số nguyên từ 1 đến 20.' };
+  const questionCount = Number(trimmed);
+  return Number.isSafeInteger(questionCount) && questionCount >= 1 && questionCount <= 20
+    ? { questionCount }
+    : { error: 'Số câu phải là số nguyên từ 1 đến 20.' };
+}
+
+export function personalizedStudyReviewGoal(topics: readonly { focusConcept: string; wrongCount: number }[]): string | null {
+  const concepts = [...new Set(topics.filter((topic) => topic.wrongCount > 0)
+    .map((topic) => topic.focusConcept.trim()).filter(Boolean))].slice(0, 3);
+  return concepts.length ? `Ôn tiếp phần mình từng sai về ${concepts.join(', ')}` : null;
+}
+
+export function formatWorkspaceHistoryTimestamp(timestamp: string, now = new Date()): string {
+  const date = new Date(timestamp);
+  if (!Number.isFinite(date.getTime())) return '';
+  const timeZone = 'Asia/Ho_Chi_Minh';
+  const dayKey = (value: Date) => new Intl.DateTimeFormat('en-CA', {
+    year: 'numeric', month: '2-digit', day: '2-digit', timeZone,
+  }).format(value);
+  const label = new Intl.DateTimeFormat('vi-VN', {
+    day: '2-digit', month: '2-digit', timeZone,
+  }).format(date);
+  if (dayKey(date) !== dayKey(now)) return label;
+  const time = new Intl.DateTimeFormat('vi-VN', {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone,
+  }).format(date);
+  return `${label} · ${time}`;
+}
+
+export function selectActiveStudySessions<T extends { kind: string; id: string; status: string }>(items: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (item.kind !== 'STUDY_SESSION' || item.status !== 'ACTIVE' || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+}
+
+export function selectWorkspaceTaskItems<T extends { kind?: string; sessionId?: string }>(
+  items: readonly T[],
+  activeSessionIds: ReadonlySet<string>,
+): T[] {
+  return items.filter((item) => item.kind !== 'STUDY_SESSION'
+    && !(item.kind === 'STUDY_COACH' && item.sessionId && activeSessionIds.has(item.sessionId)));
+}
+
 export function selectUnifiedWorkspaceArchiveItems<T extends { kind: string }>(items: readonly T[]): T[] {
   return items.filter((item) => item.kind !== 'CONVERSATION');
 }

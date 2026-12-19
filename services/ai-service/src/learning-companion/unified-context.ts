@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { reviewEvidence, type MemorySource } from './study-memory.js';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { AI_UNIFIED_LIMITS, COMPANION_BOUNDS, aiAnyContextPassageSchema, aiContextPacketV1Schema, aiConversationWorkingStateV1Schema, aiSelectedSourceProjectionV2Schema, companionDraftAnswerSchema, orderedRoadmapGroups,
-  type AiContextPacketV1, type AiConversationWorkingStateV1, type AiProfilePreferenceRefV2, type AiQueryPurposeV1, type AiSelectedSourceProjectionV2, type CompanionContextRef, type ResolvedCompanionContext, type Roadmap, type RoadmapDataset, type RoadmapWorkflowV1 } from '@lms/types';
+  type AiContextPacketV1, type AiConversationWorkingStateV1, type AiPendingClarificationV1, type AiProfilePreferenceRefV2, type AiQueryPurposeV1,
+  type AiSelectedSourceProjectionV2, type CompanionClarificationField, type CompanionContextRef, type ResolvedCompanionContext, type Roadmap,
+  type RoadmapDataset, type RoadmapWorkflowV1 } from '@lms/types';
 import { estimateAdmittedWireTokens } from '../infrastructure/llm/token-estimator.js';
 
 type PacketInput = Pick<AiContextPacketV1, 'ownerId' | 'conversationId' | 'turnId' | 'runId' | 'purpose' | 'goal'
@@ -454,6 +457,15 @@ export function parseWorkingState(raw: unknown): AiConversationWorkingStateV1 | 
   return parsed.success ? parsed.data : undefined;
 }
 
+export function buildClarificationGoal(rootGoal: string, answers: readonly { field: CompanionClarificationField; answer: string }[]): string {
+  return [`Original learner goal: ${rootGoal.trim()}`,
+    ...answers.map(({ field, answer }) => `Clarification answer for ${field}: ${answer.trim()}`)].join('\n');
+}
+
+export function canAskClarification(field: CompanionClarificationField, previous?: AiPendingClarificationV1): boolean {
+  return !previous || previous.round < 2 && !previous.resolvedFields.includes(field);
+}
+
 const ORDINAL_PATTERNS: Array<{ ordinal: number; pattern: RegExp }> = [
   { ordinal: 1, pattern: /(?:cái|mục|phần|ví\s+dụ)\s+thứ\s+(?:nhất|1)|\bfirst\s+(?:one|item|example)\b/iu },
   { ordinal: 2, pattern: /(?:cái|mục|phần|ví\s+dụ)\s+thứ\s+(?:hai|2)|\bsecond\s+(?:one|item|example)\b/iu },
@@ -519,12 +531,12 @@ export function selectPersonalizationScope(text: string): AiPersonalizationScope
   const personal = /\b(?:my|mine|i|me)\b|(?:^|\s)(?:tôi|mình|em)(?:\s|$)/iu.test(query);
   const levelOrGaps = /(?:trình\s+độ|điểm\s+yếu|điểm\s+mạnh|khoảng\s+trống|lỗ\s+hổng|weakness|strength|knowledge\s+gap|my\s+level)/iu.test(query);
   const nextLearning = /(?:học\s+(?:gì\s+)?(?:tiếp|tiếp\s+theo)|hướng\s+học\s+tiếp|bước\s+tiếp\s+theo|what\s+should\s+i\s+learn\s+next|what\s+to\s+learn\s+next|next\s+(?:learning\s+)?step)/iu.test(query);
-  const review = /(?:ôn\s+tập|luyện\s+tập|kiểm\s+tra\s+kiến\s+thức|review|practice|quiz)/iu.test(query);
+  const review = /(?:ôn\s+tiếp|ôn\s+tập|luyện\s+tập|kiểm\s+tra\s+kiến\s+thức|review|practice|quiz)/iu.test(query);
   const analysis = /(?:phân\s+tích|đánh\s+giá|analysis|analyze|compare|so\s+sánh)/iu.test(query);
   const personalized = /(?:dựa\s+trên|theo\s+(?:trình\s+độ|năng\s+lực|mục\s+tiêu|những\s+gì)|phù\s+hợp\s+với|based\s+on|according\s+to|fit\s+my|personalized)/iu.test(query);
   let intent: AiPersonalizationIntent | 'NONE' = 'NONE';
   if (analysis && personal && personalized) intent = 'PERSONALIZED_ANALYSIS';
-  else if (review && personal && (levelOrGaps || personalized || /(?:những\s+phiên\s+trước|previous\s+sessions|what\s+i\s+learned)/iu.test(query))) intent = 'PERSONALIZED_REVIEW';
+  else if (review && personal && (levelOrGaps || personalized || /(?:từng\s+sai|trả\s+lời\s+sai|những\s+phiên\s+trước|previous\s+sessions|what\s+i\s+learned)/iu.test(query))) intent = 'PERSONALIZED_REVIEW';
   else if (levelOrGaps && personal) intent = 'LEVEL_OR_GAPS';
   else if (nextLearning && personal) intent = 'NEXT_LEARNING';
   else if (personal && /mục\s+tiêu|\bgoals?\b/iu.test(query)) intent = 'NEXT_LEARNING';
@@ -540,7 +552,7 @@ export function selectPersonalizationScope(text: string): AiPersonalizationScope
 type LearnerMemoryRow = {
   id: string; revision: number; sourceSessionId: string | null; sourceTurnId?: string | null; sourceRevision: number; sourceHash: string;
   kind: string; origin: string; topicKey: string; topic: string; observation: string | null;
-  observedAt: Date; expiresAt: Date; tombstonedAt: Date | null; sourceSession: { revision: number } | null;
+  observedAt: Date; expiresAt: Date; tombstonedAt: Date | null; sourceSession: { revision: number } & Partial<MemorySource> | null;
   sourceTurn?: { revision: number } | null;
 };
 
@@ -557,13 +569,45 @@ export function projectLearnerMemory(
         ? ['FORMATIVE_PROGRESS', 'SELF_REPORTED_GOAL', 'SELF_ASSESSED_LEVEL', 'SELF_REPORTED_STRENGTH', 'SELF_REPORTED_GAP', 'SELF_REPORTED_LEARNED_TOPIC']
         : undefined;
   const topicTerms = [...query.matchAll(/[\p{L}\p{N}]{3,}/gu)].map(([term]) => term)
-    .filter(term => !/^(?:the|and|for|you|your|my|mine|me|what|which|should|learn|next|review|practice|from|previous|sessions|level|skills?|gaps?|weakness(?:es)?|strengths?|goals?|của|tôi|mình|em|những|điểm|yếu|mạnh|nào|hãy|giúp|phân|tích|theo|dựa|trên|phù|hợp|với|trình|độ|năng|lực|ôn|tập|kiểm|tra|kiến|thức|tiếp|nên|học|gì|mục|tiêu|các|phần|trả|lời|sai|phiên|trước|bản|thân|nêu|cho|đánh|giá|nhận|xét|khoảng|trống|lỗ|hổng|nhân|hoạch)$/iu.test(term));
+    .filter(term => !/^(?:the|and|for|you|your|my|mine|me|what|which|should|learn|next|review|practice|from|previous|sessions|level|skills?|gaps?|weakness(?:es)?|strengths?|goals?|của|tôi|mình|em|những|điểm|yếu|mạnh|nào|hãy|giúp|phân|tích|theo|dựa|trên|phù|hợp|với|trình|độ|năng|lực|ôn|tập|kiểm|tra|kiến|thức|tiếp|nên|học|gì|mục|tiêu|các|phần|trả|lời|sai|phiên|trước|bản|thân|nêu|cho|đánh|giá|nhận|xét|khoảng|trống|lỗ|hổng|nhân|hoạch|từng|câu|hỏi)$/iu.test(term));
   const active = rows.filter(row => (row.kind === 'FORMATIVE_PROGRESS' || row.sourceTurnId)
       && row.origin === 'AI_DERIVED' && !row.tombstonedAt && row.expiresAt > now && row.observation
       && (!kinds || kinds.includes(row.kind))
       && row.sourceRevision === (row.sourceSession?.revision ?? row.sourceTurn?.revision))
     .sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime());
+  const reviewRefs: LearnerMemoryRow[] = [];
+  const trends: string[] = [];
+  if (intent === 'PERSONALIZED_REVIEW') {
+    const groups = new Map<string, Array<{ row: LearnerMemoryRow; evidence: NonNullable<ReturnType<typeof reviewEvidence>> }>>();
+    for (const row of active) {
+      const source = row.sourceSession;
+      if (row.kind !== 'FORMATIVE_PROGRESS' || !source?.id || source.id !== row.sourceSessionId) continue;
+      const words = (row.topic + ' ' + source.goal).normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu);
+      if (topicTerms.length && !topicTerms.some(term => words?.includes(term))) continue;
+      const evidence = reviewEvidence(source as MemorySource, row.topicKey, row.sourceHash, now);
+      if (!evidence) continue;
+      const group = groups.get(evidence.scope) ?? [];
+      if (group.length < 3 && !group.some(item => item.row.sourceSessionId === source.id)) {
+        group.push({ row, evidence });
+        groups.set(evidence.scope, group);
+      }
+    }
+    for (const group of groups.values()) {
+      if (trends.length === 3 || reviewRefs.length === 5) break;
+      const pinned = group.slice(0, 5 - reviewRefs.length);
+      const [first, second] = pinned.map(item => item.evidence);
+      const improved = second && !first.errors && !second.errors
+        && first.prompts.some(prompt => second.prompts.some(other => other !== prompt));
+      const suggestion = improved ? 'thử câu vận dụng'
+        : first.errors && second?.errors ? 'ưu tiên củng cố' : 'kiểm tra lại';
+      const scores = pinned.map(({row, evidence}) =>
+        row.observedAt.toISOString().slice(0, 10) + ' đúng ' + (evidence.total - evidence.errors) + '/' + evidence.total);
+      trends.push('Ôn ' + group[0].row.topic + ', mới nhất trước: ' + scores.join(', ') + '. Nên ' + suggestion + ', chưa kết luận thành thạo.');
+      reviewRefs.push(...pinned.map(item => item.row));
+    }
+  }
   const latestByTopic = [...active.reduce((selected, row) => {
+    if (intent === 'PERSONALIZED_REVIEW' && row.kind === 'FORMATIVE_PROGRESS') return selected;
     if (!selected.has(row.topicKey)) selected.set(row.topicKey, row);
     return selected;
   }, new Map<string, (typeof active)[number]>()).values()];
@@ -571,10 +615,10 @@ export function projectLearnerMemory(
     ? latestByTopic.filter(row => row.kind === 'LEARNING_PREFERENCE'
       || topicTerms.some(term => row.topic.toLocaleLowerCase('vi').includes(term)))
     : latestByTopic;
-  const selected = relevant.slice(0, 5);
+  const selected = relevant.slice(0, 5 - reviewRefs.length);
   return {
-    constraints: selected.map(row => `${row.sourceTurnId ? 'Ghi nhận AI từ lời tự khai (chưa xác minh năng lực)' : 'Tín hiệu ôn tập formative đã lưu'} (${row.observedAt.toISOString().slice(0, 10)}): ${row.observation}`),
-    refs: selected.map(row => ({ id: row.id, revision: row.revision,
+    constraints: [...trends, ...selected.map(row => `${row.sourceTurnId ? 'Ghi nhận AI từ lời tự khai (chưa xác minh năng lực)' : 'Tín hiệu ôn tập formative đã lưu'} (${row.observedAt.toISOString().slice(0, 10)}): ${row.observation}`)],
+    refs: [...reviewRefs, ...selected].map(row => ({ id: row.id, revision: row.revision,
       ...(row.sourceSessionId ? { sourceSessionId: row.sourceSessionId } : { sourceTurnId: row.sourceTurnId! }),
       sourceRevision: row.sourceRevision, sourceHash: row.sourceHash, topicKey: row.topicKey,
       origin: 'AI_DERIVED' as const, expiresAt: row.expiresAt.toISOString() })),

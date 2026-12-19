@@ -22,7 +22,7 @@ import {
   type CompanionReadDecisionInputV1,
   type CompanionReadDecisionV1,
   type CompanionActionDecision,
-  type CreateCompanionTurnRequest,
+  type CreateCompanionTextTurnRequest,
 } from '@lms/types';
 import { serviceBodyHash, type AiCapabilityProfile } from '@lms/nestjs-common';
 import { AiCapabilityError, AiCapabilityService } from '../../capabilities/ai-capability.service.js';
@@ -175,7 +175,7 @@ export class AiCompanionProvider {
   }
 
   async assertAvailableForNewWork(capability: 'companion-text' | 'operator-decision',
-    backupConsent?: NonNullable<CreateCompanionTurnRequest['backupConsent']>): Promise<void> {
+    backupConsent?: NonNullable<CreateCompanionTextTurnRequest['backupConsent']>): Promise<void> {
     const scope = capability === 'companion-text' ? 'ai:companion:use' : 'ai:operator:use';
     try { await this.capabilities.assertCapabilityAvailable(capability, [scope], backupConsent); }
     catch (error) {

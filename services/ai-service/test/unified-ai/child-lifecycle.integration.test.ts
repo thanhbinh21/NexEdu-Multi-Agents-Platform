@@ -361,7 +361,7 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
         }
         const input = JSON.parse(intent.messages[1]!.content) as {
           questionCount?: number;
-          agenda?: Array<{ topic?: string }>;
+          agenda?: Array<{ topic?: string; sourceRefIds?: string[] }>;
           goal?: string;
           sources?: unknown[];
         };
@@ -372,9 +372,11 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
         });
         const decision = {
           schemaVersion: 1,
-          questions: Array.from({ length: Math.max(5, Math.min(10, input.questionCount ?? 5)) }, (_, index) => {
+          questions: Array.from({ length: input.questionCount ?? 0 }, (_, index) => {
             const focusConcept = input.agenda?.[index]?.topic ?? input.goal ?? 'Fixture topic';
             return {
+              agendaIndex: index + 1, difficulty: 'BASIC', questionType: 'RECALL',
+              sourceRefIds: input.agenda?.[index]?.sourceRefIds ?? [],
               prompt: `Scripted ${index + 1}: ${focusConcept}`,
               choices: ['A. Correct scripted choice', 'B. Distractor one', 'C. Distractor two', 'D. Distractor three'],
               correctIndex: 0,
@@ -655,11 +657,63 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
     expect(artifacts).toHaveLength(0);
   }, 30_000);
 
+  it.each(['OPTION', 'TEXT'] as const)('consumes one %s clarification after concurrent admission and lost ACK', async kind => {
+    const ownerId = randomUUID();
+    const actor = { userId: ownerId, userRole: 'learner' as const, traceId: randomUUID() };
+    const { unified, worker, cpm } = scriptedStudyServices(ownerId);
+    const { conversationId, revision } = await unified.createConversation(actor, {
+      requestId: randomUUID(), engineVersion: 'UNIFIED_V1',
+      consent: { accepted: true, scope: 'CHAT_ONLY', profileVersion: routeSet.routeSetVersion, termsVersion: 'unified-terms-v1' },
+    });
+    createdConversationIds.push(conversationId);
+    const original = 'Giải thích giúp mình khái niệm đó bằng một ví dụ.';
+    cpm.submitUnifiedInference.mockImplementationOnce(async (_, intent) => ({
+      requestId: intent.requestId, status: 'SETTLED', result: { mode: 'JSON_INTENT', decision: {
+        schemaVersion: 2, kind: 'CLARIFY', question: 'Bạn muốn tìm hiểu chủ đề nào?', field: 'TOPIC', suggestions: ['Redis'],
+      } },
+    } as never));
+    const root = await unified.createTurn(actor, conversationId, { requestId: randomUUID(), expectedRevision: revision, text: original });
+    await runAdmittedCoachTurn(worker, root.turnId);
+    const question = await prisma.learningCompanionTurn.findUniqueOrThrow({ where: { id: root.turnId } });
+    expect(question.status).toBe('COMPLETED');
+    const card = (question.result as any).clarification;
+    expect(card).toMatchObject({ status: 'OPEN', questionTurnId: root.turnId, rootTurnId: root.turnId });
+    expect(card.options).toHaveLength(1);
+    const current = await prisma.learningCompanionConversation.findUniqueOrThrow({ where: { id: conversationId } });
+    expect(card.revision).toBe(current.revision);
+    const answer = kind === 'TEXT' ? { kind, text: 'PostgreSQL' } : { kind, optionId: card.options[0].id };
+    const command = { requestId: randomUUID(), expectedRevision: current.revision,
+      clarificationReply: { rootTurnId: root.turnId, questionTurnId: root.turnId, revision: card.revision, answer } };
+    await expect(unified.createTurn(actor, conversationId, { ...command, clarificationReply: {
+      ...command.clarificationReply, answer: { kind: 'OPTION', optionId: randomUUID() },
+    } })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    const attempts = [command, { ...command, requestId: randomUUID() }];
+    const results = await Promise.allSettled(attempts.map(input => unified.createTurn(actor, conversationId, input)));
+    expect(results.filter(item => item.status === 'fulfilled')).toHaveLength(1);
+    const winner = results.findIndex(item => item.status === 'fulfilled');
+    const accepted = await unified.createTurn(actor, conversationId, attempts[winner]!);
+    expect(results[winner]).toMatchObject({ value: accepted });
+    const resumed = scriptedStudyServices(ownerId);
+    resumed.cpm.submitUnifiedInference.mockImplementationOnce(async (_, intent) => ({
+      requestId: intent.requestId, status: 'SETTLED', result: { mode: 'JSON_INTENT', decision: {
+        schemaVersion: 2, kind: 'ANSWER', text: 'Ví dụ về bộ nhớ đệm.', sourceRefIds: [],
+      } },
+    } as never));
+    await runAdmittedCoachTurn(resumed.worker, accepted.turnId);
+    const messages = resumed.cpm.submitUnifiedInference.mock.calls[0]?.[1].messages;
+    expect(JSON.stringify(messages)).toContain(original);
+    expect(JSON.stringify(messages)).toContain(kind === 'TEXT' ? 'PostgreSQL' : 'Redis');
+    expect(await prisma.learningCompanionTurn.count({ where: { conversationId, status: 'COMPLETED' } })).toBe(2);
+  }, 60_000);
+
   it.each([
-    ['SIMPLE', 5, 6, 8],
-    ['STANDARD', 7, 8, 12],
-    ['DETAILED', 10, 10, 16],
-  ] as const)('persists scripted Coach V2 %s progression, summary, and exact counters through real admission and lease', (depth, target, maxResponses, maxGenerates) => {
+    ['SIMPLE', 5, undefined, 8],
+    ['STANDARD', 10, undefined, 12],
+    ['DETAILED', 15, undefined, 16],
+    ['DETAILED', 3, 3, 16],
+    ['STANDARD', 8, 8, 12],
+    ['SIMPLE', 20, 20, 8],
+  ] as const)('persists scripted Coach V2 %s %i progression, summary, and exact counters through real admission and lease', (depth, target, questionCount, maxGenerates) => {
     clearPublicRoadmapCatalogCache();
     const snapshot = vi.spyOn(CoursePublicClient.prototype, 'getAgentSnapshot').mockResolvedValue({
       dataset: publicRoadmapDataset(ROADMAP_DATASET), fingerprint: 'a'.repeat(64),
@@ -673,10 +727,12 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
         consent: { accepted: true, scope: 'CHAT_ONLY', profileVersion: routeSet.routeSetVersion, termsVersion: 'unified-terms-v1' },
       });
       createdConversationIds.push(conversation.conversationId);
-      const started = await study.start(actor, conversation.conversationId, {
-        schemaVersion: 2, requestId: randomUUID(), expectedRevision: conversation.revision,
-        goal: `Fixture-only topic ${depth}`, depth,
-      });
+      const startRequest = {
+        schemaVersion: 2 as const, requestId: randomUUID(), expectedRevision: conversation.revision,
+        goal: `Fixture-only topic ${depth}`, depth, questionCount,
+      };
+      const started = await study.start(actor, conversation.conversationId, startRequest);
+      expect((await study.start(actor, conversation.conversationId, startRequest)).id).toBe(started.id);
       const questionIds: string[] = [];
       const prompts: string[] = [];
       let current = started;
@@ -687,9 +743,20 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
         questionIds.push(current.question!.id);
         prompts.push(current.question!.prompt);
 
-        const feedback = await study.respond(actor, conversation.conversationId, started.id, {
-          schemaVersion: 1, requestId: randomUUID(), expectedRevision: current.revision, response: 'A',
-        });
+        const answer = {
+          schemaVersion: 1 as const, requestId: randomUUID(), expectedRevision: current.revision, response: 'A',
+        };
+        const feedback = await study.respond(actor, conversation.conversationId, started.id, answer);
+        if (index === 13 && target === 20) {
+          const resumed = new StudySessionService(unified);
+          expect(await resumed.get(actor, conversation.conversationId, started.id)).toMatchObject({
+            currentQuestionIndex: 13, revision: feedback.revision, stage: 'REVEALED',
+          });
+          expect((await resumed.respond(actor, conversation.conversationId, started.id, answer)).revision).toBe(feedback.revision);
+          await expect(resumed.respond(actor, conversation.conversationId, started.id, {
+            ...answer, requestId: randomUUID(), response: 'B',
+          })).rejects.toMatchObject({ code: 'STALE_TASK' });
+        }
         expect(feedback).toMatchObject({ status: 'ACTIVE', stage: 'REVEALED', currentQuestionIndex: index });
 
         const next = await study.next(actor, conversation.conversationId, started.id, {
@@ -706,12 +773,22 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('Unified AI child lif
       expect(new Set(prompts).size).toBe(target);
       expect(current).toMatchObject({ status: 'COMPLETED', stage: 'SUMMARY', depth, questionTarget: target,
         currentQuestionIndex: target });
-      expect(current.summary).toContain(`Bạn đã hoàn thành **${target}/${target}** câu hỏi`);
+      expect(current.summary).toContain(`${target}/${target}`);
+      expect(current.quizSummary).toMatchObject({ answeredCount: target, correctCount: target, unansweredCount: 0 });
       expect(current.completedQuestionIds).toHaveLength(target);
       const persisted = await prisma.aiStudySession.findUniqueOrThrow({ where: { id: started.id } });
+      expect((persisted.studyState as { selfExplanations: unknown[] }).selfExplanations).toHaveLength(target);
       expect(persisted).toMatchObject({ sessionVersion: 2, responseCount: target, usedGenerates: 1,
-        reservedGenerates: 0, maxResponses, maxGenerates, status: 'COMPLETED', stage: 'SUMMARY' });
+        reservedGenerates: 0, maxResponses: target, maxGenerates, status: 'COMPLETED', stage: 'SUMMARY' });
       expect(cpm.submitUnifiedInference).toHaveBeenCalledTimes(1);
+      if (target === 20) {
+        for (const limit of [12, 13, 20]) {
+          await prisma.$executeRaw`UPDATE ai_study_sessions SET max_responses=${limit}, response_count=${limit} WHERE id=${started.id}`;
+        }
+        for (const invalid of [{ maxResponses: 21 }, { responseCount: 21 }, { reservedGenerates: maxGenerates }]) {
+          await expect(prisma.aiStudySession.update({ where: { id: started.id }, data: invalid })).rejects.toThrow(/ai_study_sessions_bounds_check/);
+        }
+      }
     })().finally(() => {
       snapshot.mockRestore();
       clearPublicRoadmapCatalogCache();

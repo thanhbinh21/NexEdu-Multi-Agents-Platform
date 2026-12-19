@@ -22,6 +22,9 @@ import {
   unifiedTaskHref,
   workspaceProjectionRefreshInterval,
   workspaceProjectionRetryDelay,
+  formatWorkspaceHistoryTimestamp,
+  selectActiveStudySessions,
+  selectWorkspaceTaskItems,
   type WorkspaceProjectionOwner,
   type WorkspaceProjectionState,
 } from './agent-workspace-state';
@@ -305,16 +308,16 @@ export function UnifiedWorkspaceHistory({ history, conversations, currentConvers
               : activityState === 'UNKNOWN' ? 'Chưa rõ trạng thái xử lý' : '';
           return (
             <li key={item.id} data-activity-state={activityState} className={cn('relative flex w-full min-w-0 items-center gap-1 rounded-xl border border-transparent px-2.5 py-1.5 hover:bg-muted/60', active && 'border-primary/20 bg-primary/10 text-primary', processing && 'research-session-running')}>
-              <Link href={href} aria-current={active ? 'page' : undefined} aria-label={`${title}${activityLabel ? `. ${history.error ? 'Trạng thái lần cuối: ' : ''}${activityLabel}` : ''}`} className="flex min-w-0 flex-1 items-start gap-2 py-1.5"
+              <Link href={href} title={title} aria-current={active ? 'page' : undefined} aria-label={`${title}${activityLabel ? `. ${history.error ? 'Trạng thái lần cuối: ' : ''}${activityLabel}` : ''}`} className="flex min-w-0 flex-1 items-start gap-2 py-1.5"
                 aria-description={history.error && activityState === 'IDLE'
                   ? 'Tr\u1ea1ng th\u00e1i l\u1ea7n cu\u1ed1i: Kh\u00f4ng c\u00f3 t\u00e1c v\u1ee5 \u0111ang x\u1eed l\u00fd'
                   : undefined}
                 onClick={(event) => followLink(event, () => onOpen(item, href))}>
                 <MessageSquare className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-medium">{title}</span>
+                  <span className="block line-clamp-2 break-words font-medium">{title}</span>
                   <time dateTime={timestamp} className="text-[11px] text-muted-foreground">
-                    {new Date(timestamp).toLocaleDateString('vi-VN')}
+                    {formatWorkspaceHistoryTimestamp(timestamp)}
                   </time>
                   {history.error && activityState === 'IDLE' && (
                     <span className="block text-[10px] text-muted-foreground">Trạng thái lần cuối: Không có tác vụ đang xử lý</span>
@@ -408,6 +411,9 @@ function UnifiedWorkspaceArchiveSection({ title, emptyText, history, onOpen, inc
 export function UnifiedWorkspaceTaskList({ actorId, onOpen }: { actorId: string; onOpen: (href: string) => void }) {
   const tasks = useUnifiedProjection('tasks', actorId, aiUnifiedTaskPageV1Schema);
   const sessions = useUnifiedProjection('history', actorId, aiUnifiedHistoryPageV1Schema, undefined, 'STUDY_SESSION');
+  const activeSessions = selectActiveStudySessions(sessions.items);
+  const activeSessionIds = new Set(activeSessions.map((session) => session.id));
+  const visibleTasks = selectWorkspaceTaskItems(tasks.items, activeSessionIds);
   const artifacts = useUnifiedProjection('history', actorId, aiUnifiedHistoryPageV1Schema, undefined, 'ARTIFACT');
   const legacyOperatorArchives = useUnifiedProjection('history', actorId, aiUnifiedHistoryPageV1Schema, undefined, 'LEGACY_OPERATOR');
   return (
@@ -422,9 +428,32 @@ export function UnifiedWorkspaceTaskList({ actorId, onOpen }: { actorId: string;
           </Button>
         </div>
       )}
-      {!tasks.loading && !tasks.error && !tasks.items.some((task) => task.kind !== 'STUDY_SESSION') && <p className="text-xs text-muted-foreground">Chưa có tác vụ nào.</p>}
+      {!tasks.loading && !tasks.error && !sessions.loading && !visibleTasks.length && !activeSessions.length && <p className="text-xs text-muted-foreground">Chưa có tác vụ nào.</p>}
+      {!!activeSessions.length && (
+        <section aria-label="Đang ôn tập" className="space-y-2 border-t border-border/50 pt-3">
+          <h3 className="text-xs font-semibold text-muted-foreground">Đang ôn</h3>
+          <ul className="space-y-1.5">
+            {activeSessions.map((session) => {
+              const href = unifiedHistoryHref(session);
+              if (!href) return null;
+              const title = session.title || 'Phiên ôn tập';
+              return (
+                <li key={session.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 break-words font-medium" title={title}>{title}</p>
+                    <p className="text-xs text-muted-foreground">Đang ôn tập</p>
+                  </div>
+                  <Button asChild size="sm" variant="outline" className="h-9 text-xs">
+                    <Link href={href} onClick={(event) => followLink(event, () => onOpen(href))}>Tiếp tục ôn tập</Link>
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       <ul className="space-y-2">
-        {tasks.items.filter((task) => task.kind !== 'STUDY_SESSION').map((task) => {
+        {visibleTasks.map((task) => {
           const href = unifiedTaskHref(task);
           const taskTitle = task.title
             || (task.kind === 'STUDY_COACH' || task.kind === 'STUDY_SESSION'
@@ -459,10 +488,11 @@ export function UnifiedWorkspaceTaskList({ actorId, onOpen }: { actorId: string;
         onClick={() => void tasks.loadPage(tasks.nextCursor!)}>Xem thêm tác vụ</Button>}
       <Button type="button" size="sm" variant="ghost" disabled={tasks.loading} onClick={() => void tasks.loadPage()}>Tải lại tác vụ</Button>
       <UnifiedWorkspaceArchiveSection
-        title="Phiên ôn tập trước đây"
+        title="Lịch sử phiên ôn tập"
         emptyText="Chưa có phiên ôn tập nào."
         history={sessions}
         onOpen={onOpen}
+        includeItem={(item) => item.kind === 'STUDY_SESSION' && item.status !== 'ACTIVE'}
       />
       <UnifiedWorkspaceArchiveSection
         title="Kết quả phân tích trước đây"

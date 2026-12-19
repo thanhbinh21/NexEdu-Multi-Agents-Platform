@@ -40,6 +40,7 @@ import {
   companionContextRefSchema,
   companionContextResolutionSchema,
   companionContextSnapshotSchema,
+  companionClarificationViewSchema,
   companionDraftAnswerSchema,
   companionGenerationInputSchema,
   companionGenerationResultSchema,
@@ -51,6 +52,8 @@ import {
   companionTurnAcceptedSchema,
   companionTurnViewSchema,
   createCompanionConversationRequestSchema,
+  createCompanionClarificationReplyRequestSchema,
+  createCompanionTextTurnRequestSchema,
   updateCompanionConversationConsentRequestSchema,
   createCompanionRoadmapActionRequestSchema,
   createCompanionTurnRequestSchema,
@@ -196,6 +199,32 @@ describe('Learning Companion shared contracts', () => {
       ...valid,
       text: `${'\u0001'.repeat(3000)}x`,
     }).success).toBe(false);
+  });
+
+  it('accepts only the strict clarification reply branch and projects a bounded clarification card', () => {
+    const reply = { requestId, expectedRevision: 4, clarificationReply: {
+      rootTurnId: turnId, questionTurnId: conversationId, revision: 4,
+      answer: { kind: 'TEXT', text: '  Redis  ' },
+    } };
+    expect(createCompanionClarificationReplyRequestSchema.parse(reply).clarificationReply.answer).toEqual({ kind: 'TEXT', text: 'Redis' });
+    expect(createCompanionTextTurnRequestSchema.safeParse(reply).success).toBe(false);
+    expect(createCompanionClarificationReplyRequestSchema.safeParse({ ...reply, text: 'also ordinary chat' }).success).toBe(false);
+    expect(createCompanionClarificationReplyRequestSchema.safeParse({ ...reply, clarificationReply: {
+      ...reply.clarificationReply, answer: { kind: 'OPTION', optionId: turnId },
+    } }).success).toBe(true);
+    expect(createCompanionClarificationReplyRequestSchema.safeParse({ ...reply, clarificationReply: {
+      ...reply.clarificationReply, answer: { kind: 'OPTION', optionId: turnId, text: 'injected' },
+    } }).success).toBe(false);
+    expect(createCompanionClarificationReplyRequestSchema.safeParse({ ...reply, clarificationReply: {
+      ...reply.clarificationReply, answer: { kind: 'TEXT', text: 'x'.repeat(1_001) },
+    } }).success).toBe(false);
+
+    const card = { rootTurnId: turnId, questionTurnId: conversationId, revision: 4, field: 'SOURCE',
+      question: 'Bạn muốn dùng báo cáo nào?', options: [{ id: requestId, label: 'Báo cáo đã chọn' }],
+      status: 'OPEN', expiresAt: '2026-12-20T00:00:00.000Z' };
+    expect(companionClarificationViewSchema.safeParse(card).success).toBe(true);
+    expect(companionClarificationViewSchema.safeParse({ ...card, options: [card.options[0], card.options[0]] }).success).toBe(false);
+    expect(companionClarificationViewSchema.safeParse({ ...card, status: 'APPLIED' }).success).toBe(false);
   });
 
   it('keeps legacy CHAT valid and strictly binds optional context snapshots to refs', () => {
@@ -449,6 +478,13 @@ describe('Learning Companion shared contracts', () => {
       features: { history: false, actions: false, context: false, practice: false, images: false, memory: false }, bounds,
     };
     expect(companionCapabilitiesSchema.safeParse(capabilities).success).toBe(true);
+    const unified = { ...capabilities, unifiedEnabled: true,
+      unifiedConsentProfile: { profileVersion: 'profile', termsVersion: 'terms', disclosure: 'Review' },
+      features: { ...capabilities.features, memory: true } };
+    expect(companionCapabilitiesSchema.safeParse(unified).success).toBe(true);
+    expect(companionCapabilitiesSchema.safeParse({ ...unified, unifiedConsentProfile: undefined }).success).toBe(false);
+    expect(companionCapabilitiesSchema.safeParse({ ...unified, unifiedEnabled: false }).success).toBe(false);
+    expect(companionCapabilitiesSchema.safeParse({ ...unified, features: { ...unified.features, actions: true } }).success).toBe(false);
     const legacyBounds = { ...bounds, contextRefs: undefined };
     expect(companionCapabilitiesSchema.parse({ ...capabilities, bounds: legacyBounds }).bounds.contextRefs).toBe(5);
     expect(companionCapabilitiesSchema.safeParse({ ...capabilities, features: { ...capabilities.features, history: true } }).success).toBe(true);

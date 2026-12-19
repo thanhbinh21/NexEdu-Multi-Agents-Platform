@@ -337,6 +337,7 @@ it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when follo
       goal: 'Phân tích chuyên sâu',
       followUpChildKind: 'STUDY_COACH',
       followUpGoal,
+      studyPlan: { questionTarget: 8, countSource: 'TEXT' },
     },
   });
   Object.assign(f.child.parentRun, {
@@ -402,7 +403,8 @@ it('hands off Knowledge Analyst artifact to Study Coach on JOIN_CHILD when follo
     expect.objectContaining({ id: binding.parentRunId }),
     expect.objectContaining({ kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: followUpGoal }),
     expect.anything(),
-    expect.objectContaining({ isBackgroundHandoff: true, fromTaskId: f.child.id, artifactId, title: result.title }),
+    expect.objectContaining({ isBackgroundHandoff: true, fromTaskId: f.child.id, artifactId, title: result.title,
+      studyPlan: { questionTarget: 8, countSource: 'TEXT' } }),
     expect.anything(),
   );
 

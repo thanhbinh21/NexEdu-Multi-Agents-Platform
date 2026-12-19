@@ -866,6 +866,38 @@ export class CompanionController {
     }
   }
 
+  @Get('memories')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async getMemories(@Req() req: CompanionRequest) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().memories(actor);
+      return { success: true, code: HttpStatus.OK, message: 'Learner memories loaded', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
+  @Delete('memories/:memoryId')
+  @Header('Cache-Control', 'private, no-store')
+  @ServiceScopes('ai:companion:use' as InternalScope)
+  @ServicePurpose('ai:companion:use')
+  async forgetMemory(
+    @Param('memoryId') memoryId: string,
+    @Req() req: CompanionRequest,
+    @Body() body: unknown,
+  ) {
+    const actor = actorFrom(req);
+    try {
+      const data = await this.requireWorkspace().forgetMemory(actor, uuidSchema.parse(memoryId), aiLearnerPreferenceForgetV1Schema.parse(body).expectedRevision);
+      return { success: true, code: HttpStatus.OK, message: 'Study memory forgotten', data, trace_id: actor.traceId };
+    } catch (error) {
+      return mapError(error, actor.traceId);
+    }
+  }
+
   @Get('preferences')
   @Header('Cache-Control', 'private, no-store')
   @ServiceScopes('ai:companion:use' as InternalScope)

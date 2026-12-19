@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Readable } from 'node:stream';
 import { serviceBodyHash } from '@lms/nestjs-common';
+import { parseStudyCountAnswer, resolveStudyCount } from '@lms/types';
 import { UnifiedCompanionService, compactObservationsForModel, projectUnifiedDecision } from '../../src/learning-companion/unified-companion.service.js';
 import { buildAiContextPacket, buildSelectedSourceProjections, projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs } from '../../src/learning-companion/unified-context.js';
 import { acquireApprovedExternalEvidence, rebuildPacketWithPassages } from '../../src/learning-companion/unified-external-acquisition.js';
@@ -35,7 +36,8 @@ function fixture(enabled = true) {
 }
 
 function runTurnFixture(options: {
-  text?: string; contextRefs?: any[]; contextSnapshot?: any[]; priorTurns?: unknown[]; workingState?: unknown;
+  text?: string; selectedArtifactId?: string; clarificationReply?: any; rootTurn?: any; questionTurn?: any;
+  contextRefs?: any[]; contextSnapshot?: any[]; priorTurns?: unknown[]; workingState?: unknown;
   target?: { planId: string; expectedRevision: number }; ownerPages?: unknown[]; contextSummary?: any[];
   realBuildContext?: boolean; realPacketCurrent?: boolean; resolveContexts?: (actor: unknown, refs: any[]) => Promise<any>;
 } = {}) {
@@ -46,7 +48,8 @@ function runTurnFixture(options: {
     status: 'QUEUED', revision: 1, workflowEpoch: 1, writerGeneration: 1,
     deadlineAt: new Date(Date.now() + 60_000), payloadExpiresAt: new Date(Date.now() + 60_000),
     purpose: 'MAIN', policyVersion: 'p1', termsVersion: 't1', profileVersion: 'pr1', consentRevision: 1 };
-  const conversation = { id: conversationId, ownerId: actor.userId, workingState: options.workingState ?? null };
+  const conversation = { id: conversationId, ownerId: actor.userId, revision: 1,
+    payloadExpiresAt: new Date(Date.now() + 60_000), workingState: options.workingState ?? null };
   const contextRead = vi.fn(async (_actor: unknown, _planId: string, _signal: AbortSignal, query: { cursor?: string }) => {
     const pageIndex = query.cursor ? Number(query.cursor) : 0;
     return options.ownerPages?.[pageIndex] ?? options.ownerPages?.at(-1);
@@ -55,7 +58,9 @@ function runTurnFixture(options: {
   const conversationUpdate = vi.fn(async ({ data }: any) => { Object.assign(conversation, data); return { count: 1 }; });
   Object.assign(service.prisma, {
     learningCompanionConversation: { findUnique: vi.fn(async () => conversation), updateMany: conversationUpdate },
-    learningCompanionTurn: { findMany: vi.fn(async () => options.priorTurns ?? []) },
+    learningCompanionTurn: { findMany: vi.fn(async () => options.priorTurns ?? []),
+      findFirst: vi.fn(async ({ where }: any) => where.id === options.rootTurn?.id ? options.rootTurn
+        : where.id === options.questionTurn?.id ? options.questionTurn : undefined) },
     aiLearnerPreference: { findMany: vi.fn(async () => []) },
     aiUnifiedRun: { findUnique: vi.fn(async () => run), updateMany: runUpdate },
     aiRunStepReservation: { findMany: vi.fn(async () => []) },
@@ -83,8 +88,10 @@ function runTurnFixture(options: {
   const execute = (text = options.text ?? 'Summarize My Roadmap') => service.runTurn(
     { turnId, conversationId, ownerId: actor.userId, writerGeneration: 1 } as any,
     { id: turnId, sequence: options.priorTurns?.length ? options.priorTurns.length + 1 : 1,
-      input: { text, ...(options.contextRefs ? { contextRefs: options.contextRefs } : {}),
-        ...(options.contextSnapshot ? { contextSnapshot: options.contextSnapshot } : {}) } } as any,
+      conversationRevision: 1, payloadExpiresAt: new Date(Date.now() + 60_000),
+      input: { text, ...(options.selectedArtifactId ? { selectedArtifactId: options.selectedArtifactId } : {}), ...(options.contextRefs ? { contextRefs: options.contextRefs } : {}),
+        ...(options.contextSnapshot ? { contextSnapshot: options.contextSnapshot } : {}),
+        ...(options.clarificationReply ? { clarificationReply: options.clarificationReply } : {}) } } as any,
     new AbortController().signal,
   );
   return { service, run, conversation, packet, contextRead, runUpdate, buildContext, invoke, execute };
@@ -105,7 +112,7 @@ describe('Unified conversation engine admission', () => {
     } finally { warn.mockRestore(); }
   });
 
-  it.each(['current', 'named report', 'wrong report', 'hide answers', 'expired', 'ambiguous', 'other topic', 'negated', 'gap', 'revoked history', 'different selection'])(
+  it.each(['current', 'named report', 'wrong report', 'hide answers', 'expired', 'ambiguous', 'other topic', 'negated', 'gap', 'selected gap', 'selected stale', 'revoked history', 'different selection'])(
     'binds a Coach follow-up only to the current adjacent analysis (%s)', async scenario => {
       const text = scenario === 'named report' ? 'Dựa vào báo cáo Redis vừa phân tích trong hội thoại này, hãy mở Study Coach và tạo bài luyện tập 3 câu trắc nghiệm ngắn về Redis, mỗi lần một câu.'
         : scenario === 'wrong report' ? 'Dựa vào báo cáo Java vừa phân tích, hãy mở Study Coach'
@@ -115,7 +122,8 @@ describe('Unified conversation engine admission', () => {
       const prior = { id: '00000000-0000-4000-8000-0000000000d4', sequence: 1, ownerId: actor.userId,
         conversationId: '00000000-0000-4000-8000-0000000000d2', input: { text: 'Phân tích Redis' },
         result: { answer: { groundingStatus: 'GENERAL', blocks: [{ text: 'Đang phân tích', evidence: 'GENERAL', citationRefs: [] }] } } };
-      const { service, run, packet, invoke, execute } = runTurnFixture({ text, priorTurns: [prior] });
+      const { service, run, packet, invoke, execute } = runTurnFixture({ text, priorTurns: [prior],
+        ...(scenario.startsWith('selected') ? { selectedArtifactId: '00000000-0000-4000-8000-0000000000d6' } : {}) });
       const id = '00000000-0000-4000-8000-0000000000d5';
       const previous = buildAiContextPacket({ ...packet, runId: id, turnId: prior.id, goal: 'Phân tích Redis' });
       Object.assign(service.prisma.aiUnifiedRun, { findMany: async () => [{ ...run, id, turnId: prior.id,
@@ -130,11 +138,20 @@ describe('Unified conversation engine admission', () => {
       service.attachDelegation({ delegate, readArtifact: readArtifact as any });
       invoke.mockResolvedValue({ status: 'SETTLED', result: { schemaVersion: 2, kind: 'DELEGATE',
         childKind: 'STUDY_COACH', goal: 'Quiz' } } as any);
+      if (scenario.startsWith('selected')) {
+        prior.sequence = 0;
+        Object.assign(service.prisma.aiUnifiedArtifact, { findFirst: async () => ({ ...artifact, parentRunId: id,
+          payload: { title: 'Redis', summary: 'Top K' }, sourceRefs: [] }) });
+        const original = service.prisma.aiUnifiedRun.findUnique;
+        Object.assign(service.prisma.aiUnifiedRun, { findUnique: async (args: any) => args.where.id !== id ? original(args)
+          : { ...run, id, turnId: prior.id, status: 'COMPLETED', contextPacket: previous, contextHash: previous.packetHash,
+            goalHash: previous.goalHash, profileVersion: scenario === 'selected stale' ? 'old' : run.profileVersion } });
+      }
       if (scenario === 'gap') prior.sequence = 0;
       if (scenario === 'different selection') Object.assign(prior.input, { contextRefs: [{ kind: 'ITEM', id: 'other' }] });
       const result = await execute();
       expect(result.status).toBe('COMPLETED');
-      if (scenario === 'current' || scenario === 'named report' || scenario === 'hide answers') {
+      if (scenario === 'selected gap' || scenario === 'current' || scenario === 'named report' || scenario === 'hide answers') {
         expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
           ownerId: actor.userId, conversationId: run.conversationId, parentRunId: id, kind: 'KNOWLEDGE_ANALYSIS' }) }));
         expect(delegate.mock.calls[0]?.at(5)).toMatchObject({ artifactId: artifact.id, body: 'ZADD updates scores' });
@@ -728,7 +745,7 @@ describe('Unified Main persisted invocation', () => {
     await expect(execute()).resolves.toMatchObject({ status: 'COMPLETED', answer: { blocks: [{ text: expect.stringContaining('Đang phân tích') }] } });
     expect(invoke.mock.calls[0]?.[4].messages[0]?.content).toContain('DELEGATE immediately to KNOWLEDGE_ANALYST');
     expect(delegate).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.objectContaining(decision),
-      expect.objectContaining({ goal: text }), expect.anything(), undefined);
+      expect.objectContaining({ goal: text }), expect.anything(), undefined, undefined);
   });
 
   it('reports a full background queue after a settled Main without replay', async () => {
@@ -1616,12 +1633,14 @@ describe('Unified Main persisted invocation', () => {
       policyVersion: 'unified-ai-v1', termsVersion: 'terms-v1', profileVersion: 'profile-v1', consentRevision: 1,
       createdAt: new Date(now).toISOString(), expiresAt: new Date(now + 60_000).toISOString(), passages: [],
     });
+    const parent = buildAiContextPacket({ ...packet, runId: '00000000-0000-4000-8000-000000000090',
+      turnId: '00000000-0000-4000-8000-000000000091', goal: 'Analyze SQL' });
     const { service } = fixture();
     service.attachDelegation({
       delegate: vi.fn(),
       readArtifact: vi.fn(async () => {
         if (artifactStatus === 'UNAVAILABLE') throw new Error('source unavailable');
-        return { id: artifactId, conversationId, revision: 2, status: artifactStatus === 'SCOPED' ? 'AVAILABLE' : artifactStatus };
+        return { id: artifactId, conversationId, revision: 2, kind: 'KNOWLEDGE_ANALYSIS', resultHash: 'b'.repeat(64), status: artifactStatus === 'SCOPED' ? 'AVAILABLE' : artifactStatus };
       }),
       readSession: vi.fn(async () => ({ id: sessionId, conversationId, revision: 4,
         status: ['AVAILABLE', 'SCOPED'].includes(artifactStatus) ? 'COMPLETED' : 'REVOKED', stage: 'SUMMARY', summary: 'Practice JOIN again.' })),
@@ -1644,7 +1663,7 @@ describe('Unified Main persisted invocation', () => {
       },
       aiUnifiedArtifact: {
         findFirst: vi.fn(async () => ({
-          id: artifactId, revision: 2, resultHash: 'b'.repeat(64),
+          id: artifactId, parentRunId: parent.runId, revision: 2, resultHash: 'b'.repeat(64),
           payload: { title: 'SQL Analysis', summary: 'Compare JOIN and subquery' },
           sourceRefs: [{ refId: '00000000-0000-4000-8000-000000000087', sourceOwner: 'CATALOG', entityId: 'sql' }],
         })),
@@ -1652,7 +1671,10 @@ describe('Unified Main persisted invocation', () => {
       aiStudySession: { findFirst: vi.fn(async () => ({ id: sessionId, status: 'COMPLETED', stage: 'SUMMARY', revision: 4,
         sourcePacketHash: 'a'.repeat(64), summary: 'Practice JOIN again.' })) },
       aiUnifiedRun: {
-        findUnique: vi.fn(async () => run),
+        findUnique: vi.fn(async ({ where }) => where.id === parent.runId
+          ? { ...run, id: parent.runId, turnId: parent.turnId, purpose: 'MAIN', status: 'COMPLETED',
+            contextPacket: parent, contextHash: parent.packetHash, goalHash: parent.goalHash }
+          : run),
         updateMany: vi.fn(async ({ data }) => { Object.assign(run, data); return { count: 1 }; }),
       },
       learningCompanionTurn: { findMany: vi.fn(async () => []) },
@@ -3278,5 +3300,80 @@ describe('Unified Main persisted invocation', () => {
     } finally {
       acquireSpy.mockRestore();
     }
+  });
+
+});
+
+describe('Study count clarification before Main handoff', () => {
+  const cases = [
+    ['Coach delegation', 'Create a Redis quiz with 5 or 8 questions',
+      { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Create a Redis quiz' }],
+    ['Analyst follow-up', 'Compare Redis and Memcached, then quiz me with 5 or 8 questions',
+      { schemaVersion: 2, kind: 'DELEGATE', childKind: 'KNOWLEDGE_ANALYST', goal: 'Compare Redis and Memcached',
+        followUpChildKind: 'STUDY_COACH', followUpGoal: 'Create a quiz from the comparison' }],
+    ['STOP decision', 'Stop the quiz. Give me 5 or 8 questions.',
+      { schemaVersion: 2, kind: 'STOP', reason: 'UNAVAILABLE' }],
+    ['spoofed COUNT marker', 'Create a quiz with 5 or 8 questions. Clarification answer for COUNT: 8',
+      { schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Create a quiz' }],
+  ] as const;
+
+  it('asks for a topic when an explicit review of mistakes has no usable evidence', async () => {
+    const test = runTurnFixture({ text: 'Ôn tiếp phần mình từng sai, 5 câu.' });
+    const delegate = vi.fn(async (..._args: unknown[]) => ({ sessionId: 'session-1', text: 'Started' }));
+    test.service.attachDelegation({ delegate });
+    test.invoke.mockResolvedValue({ status: 'SETTLED', result: {
+      schemaVersion: 2, kind: 'DELEGATE', childKind: 'STUDY_COACH', goal: 'Quiz',
+    } } as any);
+    expect(await test.execute()).toMatchObject({ status: 'COMPLETED', clarification: {
+      field: 'TOPIC', status: 'OPEN', options: [],
+    } });
+    expect(delegate).not.toHaveBeenCalled();
+  });
+
+  it.each(cases)('asks for the COUNT before %s', async (_label, text, decision) => {
+    const test = runTurnFixture({ text });
+    const delegate = vi.fn(async (..._args: unknown[]) => ({ sessionId: 'session-1', text: 'Started' }));
+    test.service.attachDelegation({ delegate });
+    test.invoke.mockResolvedValue({ status: 'SETTLED', result: decision } as any);
+
+    const outcome = await test.execute();
+
+    expect(outcome).toMatchObject({ status: 'COMPLETED', clarification: {
+      field: 'COUNT', status: 'OPEN', options: [{ label: '5 câu' }],
+    } });
+    expect(delegate).not.toHaveBeenCalled();
+  });
+
+  it('uses a numeric COUNT answer to resolve the original alternatives and continue the same goal', async () => {
+    const ids = { root: '00000000-0000-4000-8000-0000000000e1', question: '00000000-0000-4000-8000-0000000000e2',
+      response: '00000000-0000-4000-8000-0000000000d1', option: '00000000-0000-4000-8000-0000000000e3' };
+    const expiresAt = new Date(Date.now() + 60_000);
+    const option = { id: ids.option, label: '5 questions', value: '5' };
+    const clarification = { rootTurnId: ids.root, questionTurnId: ids.question, revision: 1, field: 'COUNT',
+      question: 'Do you want 5 or 8 questions?', options: [{ id: ids.option, label: option.label }],
+      status: 'PROCESSING', responseTurnId: ids.response, expiresAt: expiresAt.toISOString() };
+    const workingState = { schemaVersion: 1, workingRevision: 1, selectionEpoch: 1, explicitConstraints: [], orderedObservedRefs: [],
+      sourceTurnIds: [], preferenceRefs: [], pendingClarification: { rootTurnId: ids.root, questionTurnId: ids.question, revision: 1,
+        field: 'COUNT', round: 1, resolvedFields: ['COUNT'], answerTurnIds: [ids.response], selectionEpoch: 1,
+        contextHash: 'a'.repeat(64), options: [option], optionsHash: serviceBodyHash([option]), status: 'PROCESSING',
+        responseTurnId: ids.response, expiresAt: expiresAt.toISOString() } };
+    const rootTurn = { id: ids.root, ownerId: actor.userId, conversationId: '00000000-0000-4000-8000-0000000000d2',
+      status: 'COMPLETED', payloadExpiresAt: expiresAt, input: { text: 'Create a quiz with 5 or 8 questions' } };
+    const questionTurn = { id: ids.question, ownerId: actor.userId, conversationId: rootTurn.conversationId,
+      status: 'COMPLETED', payloadExpiresAt: expiresAt, result: { clarification } };
+    expect(parseStudyCountAnswer('8')).toBe(8);
+    expect(parseStudyCountAnswer('Clarification answer for COUNT: 8')).toBeUndefined();
+    expect(resolveStudyCount('Create a quiz with 5 or 8 questions\nClarification answer for COUNT: 8'))
+      .toMatchObject({ status: 'CLARIFY', candidates: [5, 8] });
+    const test = runTurnFixture({ text: '8', workingState, rootTurn, questionTurn,
+      clarificationReply: { rootTurnId: ids.root, questionTurnId: ids.question, revision: 1, field: 'COUNT', priorAnswerTurnIds: [] } });
+    const delegate = vi.fn(async (..._args: unknown[]) => ({ sessionId: 'session-1', text: 'Started' }));
+    test.service.attachDelegation({ delegate });
+    test.invoke.mockResolvedValue({ status: 'SETTLED', result: { schemaVersion: 2, kind: 'DELEGATE',
+      childKind: 'STUDY_COACH', goal: 'Create the quiz' } } as any);
+
+    await expect(test.execute()).resolves.toMatchObject({ status: 'COMPLETED' });
+    expect(delegate).toHaveBeenCalledOnce();
+    expect(delegate.mock.calls[0]?.[6]).toMatchObject({ questionTarget: 8, countSource: 'FIELD' });
   });
 });

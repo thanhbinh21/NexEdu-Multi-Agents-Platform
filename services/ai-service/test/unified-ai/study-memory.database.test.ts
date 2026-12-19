@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { resolveDevelopmentTarget, verifyDevelopmentTarget } from '../../../../scripts/lib/development-targets.mjs';
 import { PrismaService } from '../../src/infrastructure/prisma/prisma.service.js';
 import { persistConversationMemory } from '../../src/learning-companion/conversation-memory.js';
+import { UnifiedCompanionService } from '../../src/learning-companion/unified-companion.service.js';
+import { UnifiedWorkspaceService } from '../../src/learning-companion/unified-workspace.service.js';
 import { persistStudyMemory } from '../../src/learning-companion/study-memory.js';
 import { CompanionService } from '../../src/learning-companion/companion.service.js';
 import { projectLearnerMemory } from '../../src/learning-companion/unified-context.js';
@@ -72,6 +74,20 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI long-term memory 
     expect(replayed.map(row => ({ id: row.id, revision: row.revision, sourceHash: row.sourceHash })))
       .toEqual(initial.map(row => ({ id: row.id, revision: row.revision, sourceHash: row.sourceHash })));
 
+    const workspace = new UnifiedWorkspaceService({ prisma, consentProfile: async () =>
+      ({ profileVersion: 'fixture-profile', termsVersion: 'fixture-terms' }) } as any);
+    const actor = { userId: ownerId } as any;
+    const { items } = await workspace.memories(actor);
+    expect(items).toHaveLength(2);
+    const memory = items.find(item => item.topic === 'Authorization')!;
+    await expect(workspace.forgetMemory({ userId: memoryOwnerId } as any, memory.id, memory.revision)).rejects.toThrow();
+    await expect(workspace.forgetMemory(actor, memory.id, memory.revision + 1)).rejects.toThrow();
+    await workspace.forgetMemory(actor, memory.id, memory.revision);
+    await workspace.forgetMemory(actor, memory.id, memory.revision);
+    await db.$transaction(tx => persistStudyMemory(tx, source));
+    expect((await workspace.memories(actor)).items.map(item => item.topic)).toEqual(['HTTP caching']);
+    expect(await db.aiStudySession.findUnique({ where: { id: sessionId } })).toMatchObject({ summary: source.summary });
+
     const correctedState = { ...studyState, quizAnswers: [studyState.quizAnswers[0]!] };
     const corrected = await db.aiStudySession.update({ where: { id: sessionId }, data: {
       revision: 5, summary: 'Corrected formative quiz summary.', studyState: correctedState,
@@ -128,6 +144,46 @@ describe.skipIf(process.env.RUN_DATABASE_TESTS !== 'true')('AI long-term memory 
     const forgotten = await prisma.aiLearnerMemory.findMany({ where: { ownerId, sourceSessionId: sessionId } });
     expect(forgotten.every(row => row.observation === null && row.tombstonedAt !== null)).toBe(true);
   }, 60_000);
+
+  it('compares two independent sessions for chat and direct review and removes forgotten evidence', async () => {
+    const id = randomUUID();
+    const scope = { profileVersion: 'fixture-profile', termsVersion: 'fixture-terms' };
+    const actor = { userId: id, userRole: 'learner' as const, traceId: randomUUID() };
+    const sessions = [randomUUID(), randomUUID()];
+    const db = prisma!;
+    const runtime = new UnifiedCompanionService(db, {
+      getUnifiedConsentProfile: async () => ({ ...scope, routeSet: { approvedRoutes: [{ dataClasses: ['OWNER_SCOPED_READ'] }] } }),
+    } as never, {} as never, {} as never, { enabled: () => true, assertActive: async () => {} });
+    const manager = new UnifiedWorkspaceService(runtime);
+    const goal = 'Ôn tiếp phần mình từng sai về HTTP caching';
+    const project = (task: 'STUDY_TURN' | 'GROUNDED_CHAT') => runtime.personalizationFor(actor, scope as never, goal, task);
+    try {
+      for (const sessionId of sessions) {
+        await db.learningCompanionConversation.create({ data: { id: sessionId, ownerId: id, requestId: randomUUID(),
+          requestHash: 'two-session-study', status: 'ACTIVE', engineVersion: 'UNIFIED_V1', ...scope,
+          payloadExpiresAt: validUntil, metadataExpiresAt: validUntil } });
+        const source = await db.aiStudySession.create({ data: {
+          id: sessionId, ownerId: id, conversationId: sessionId, requestId: randomUUID(), requestHash: 'memory-progress',
+          goalHash: 'goal', sourcePacketHash: 'scope', goal: 'HTTP caching', stage: 'SUMMARY', status: 'COMPLETED',
+          sessionVersion: 2, summary: 'Practice only', studyState: { ...studyState, quizAnswers: [studyState.quizAnswers[0]] },
+          ...scope, policyVersion: 'fixture-policy', consentRevision: 1, payloadExpiresAt: validUntil, metadataExpiresAt: validUntil,
+        } });
+        await db.$transaction(tx => persistStudyMemory(tx, source));
+        const expected = sessionId === sessions[0] ? 'kiểm tra lại' : 'ưu tiên củng cố';
+        expect((await project('STUDY_TURN')).memoryConstraints[0]).toContain(expected);
+        expect((await project('GROUNDED_CHAT')).memoryConstraints[0]).toContain(expected);
+      }
+      const items = (await manager.memories(actor)).items;
+      expect(items).toHaveLength(2);
+      for (const item of items) await manager.forgetMemory(actor, item.id, item.revision);
+      expect((await project('STUDY_TURN')).memoryConstraints).toEqual([]);
+      expect((await project('GROUNDED_CHAT')).personalizationWithMemory?.memoryRefs).toEqual([]);
+    } finally {
+      await db.aiLearnerMemory.deleteMany({ where: { ownerId: id, sourceSessionId: { in: sessions } } });
+      await db.aiStudySession.deleteMany({ where: { ownerId: id, id: { in: sessions } } });
+      await db.learningCompanionConversation.deleteMany({ where: { ownerId: id, id: { in: sessions } } });
+    }
+  });
 
   it('persists opaque conversation memories across turns and forgets them without reviving stale sources', async () => {
     const db = prisma!;

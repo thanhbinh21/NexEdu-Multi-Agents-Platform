@@ -13,6 +13,8 @@ import {
   type RoadmapDataset,
 } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
+import { activeLearnerMemoryWhere } from './conversation-memory.js';
+import { memorySourceSelect, projectStudyMemoryObservations } from './study-memory.js';
 import { operatorAdmissionLock, operatorError, type TaskActor } from '../learning-operator/operator-task.service.js';
 import { mapDisplayLimitations } from '../learning-research/knowledge-analyst.js';
 import { APPROVED_PUBLISHERS } from '../learning-research/publisher-manifest.js';
@@ -749,6 +751,43 @@ export class UnifiedWorkspaceService {
         sourceRefs: Prisma.DbNull, deleteRequestId: request.requestId, deleteRequestHash: requestHash, revision: { increment: 1 } } });
     });
     return this.artifact(actor, conversationId, id);
+  }
+
+  async memories(actor: TaskActor) {
+    const { profileVersion, termsVersion } = await this.runtime.consentProfile(actor);
+    const now = new Date();
+    const rows = await this.runtime.prisma.aiLearnerMemory.findMany({
+      where: { ...activeLearnerMemoryWhere(actor.userId, now), kind: 'FORMATIVE_PROGRESS',
+        sourceSession: { is: { profileVersion, termsVersion } } },
+      include: { sourceSession: { select: memorySourceSelect } },
+      orderBy: { observedAt: 'desc' }, take: 50,
+    });
+    const conversations = await this.runtime.prisma.learningCompanionConversation.findMany({
+      where: { id: { in: rows.map(row => row.conversationId) }, ownerId: actor.userId, status: 'ACTIVE',
+        profileVersion, termsVersion, payloadExpiresAt: { gt: now } }, select: { id: true },
+    });
+    const active = new Set(conversations.map(row => row.id));
+    return { items: rows.flatMap(row => {
+      if (!row.sourceSession || !active.has(row.conversationId)) return [];
+      const item = projectStudyMemoryObservations(row.sourceSession, now)
+        .find(entry => entry.topicKey === row.topicKey && entry.sourceHash === row.sourceHash);
+      return item ? [{ id: row.id, revision: row.revision, topic: item.topic,
+        observation: item.observation, observedAt: item.observedAt.toISOString() }] : [];
+    }) };
+  }
+
+  async forgetMemory(actor: TaskActor, id: string, revision: number) {
+    await this.runtime.consentProfile(actor);
+    const memory = this.runtime.prisma.aiLearnerMemory;
+    const key = { ownerId: actor.userId, id, kind: 'FORMATIVE_PROGRESS' };
+    const result = await memory.updateMany({
+      where: { ...key, revision, tombstonedAt: null },
+      data: { tombstonedAt: new Date(), topic: '', observation: null, revision: { increment: 1 } },
+    });
+    if (!result.count && !await memory.findFirst({
+      where: { ...key, revision: revision + 1, tombstonedAt: { not: null } }, select: { id: true },
+    })) throw operatorError('STALE_TASK', 409);
+    return { id, revision: revision + 1 };
   }
 
   async preferences(actor: TaskActor, schemaVersion: 1 | 2 = 1) {

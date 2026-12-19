@@ -59,6 +59,9 @@ const consentSchema = z.object({
   accepted: z.literal(true),
 }).strict();
 
+export const companionClarificationFieldSchema = z.enum(['TOPIC', 'SOURCE', 'TARGET', 'COUNT', 'GOAL_DETAILS']);
+export type CompanionClarificationField = z.infer<typeof companionClarificationFieldSchema>;
+
 export const companionConsentScopeSchema = z.enum(['CHAT_ONLY', 'CHAT_AND_ROADMAP_SUGGESTIONS']);
 export type CompanionConsentScope = z.infer<typeof companionConsentScopeSchema>;
 export const COMPANION_SHARED_CONSENT_SCOPE: CompanionConsentScope = 'CHAT_AND_ROADMAP_SUGGESTIONS';
@@ -147,7 +150,7 @@ export const updateCompanionConversationConsentRequestSchema = requestBody(z.obj
 }).strict());
 export type UpdateCompanionConversationConsentRequest = z.input<typeof updateCompanionConversationConsentRequestSchema>;
 
-export const createCompanionTurnRequestSchema = requestBody(z.object({
+export const createCompanionTextTurnRequestSchema = requestBody(z.object({
   requestId: uuid,
   backupConsent: consentSchema.optional(),
   expectedRevision: positiveRevision,
@@ -190,6 +193,27 @@ export const createCompanionTurnRequestSchema = requestBody(z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['imageRefs'], message: 'Image attachments are mutually exclusive with practice and context references' });
   }
 }));
+export type CreateCompanionTextTurnRequest = z.infer<typeof createCompanionTextTurnRequestSchema>;
+
+export const createCompanionClarificationReplyRequestSchema = requestBody(z.object({
+  requestId: uuid,
+  expectedRevision: positiveRevision,
+  clarificationReply: z.object({
+    rootTurnId: uuid,
+    questionTurnId: uuid,
+    revision: positiveRevision,
+    answer: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('OPTION'), optionId: uuid }).strict(),
+      z.object({ kind: z.literal('TEXT'), text: z.string().trim().min(1).max(1_000) }).strict(),
+    ]),
+  }).strict(),
+}).strict());
+export type CreateCompanionClarificationReplyRequest = z.infer<typeof createCompanionClarificationReplyRequestSchema>;
+
+export const createCompanionTurnRequestSchema = requestBody(z.union([
+  createCompanionTextTurnRequestSchema,
+  createCompanionClarificationReplyRequestSchema,
+]));
 export type CreateCompanionTurnRequest = z.infer<typeof createCompanionTurnRequestSchema>;
 export const companionContextRefSchema = companionContextRefSchemaBase;
 export type CompanionContextRef = z.infer<typeof companionContextRefSchema>;
@@ -1033,6 +1057,22 @@ export const aiTurnAgentActivitySchema = z.object({
 }).strict();
 export type AiTurnAgentActivityV1 = z.infer<typeof aiTurnAgentActivitySchema>;
 
+export const companionClarificationStatusSchema = z.enum([
+  'OPEN', 'RESPONDED', 'PROCESSING', 'RESOLVED', 'FAILED', 'CANCELLED', 'UNKNOWN', 'SUPERSEDED', 'EXPIRED',
+]);
+export const companionClarificationViewSchema = z.object({
+  rootTurnId: uuid,
+  questionTurnId: uuid,
+  revision: positiveRevision,
+  field: companionClarificationFieldSchema,
+  question: boundedNonblank(2_000),
+  options: z.array(z.object({ id: uuid, label: boundedNonblank(200) }).strict()).max(1),
+  status: companionClarificationStatusSchema,
+  expiresAt: isoDateTime,
+  responseTurnId: uuid.optional(),
+}).strict();
+export type CompanionClarificationView = z.infer<typeof companionClarificationViewSchema>;
+
 export const companionTurnViewSchema = z.object({
   turnId: uuid,
   sequence: positiveRevision,
@@ -1042,6 +1082,7 @@ export const companionTurnViewSchema = z.object({
   inputText: boundedText.optional(),
   result: companionAnswerSchema.optional(),
   actionDecision: companionActionDecisionSchema.optional(),
+  clarification: companionClarificationViewSchema.optional(),
   answerOrigin: z.enum(['GEMINI', 'OPENROUTER', 'GROQ', 'DEEPSEEK', 'VIBI', 'OPENAI_COMPATIBLE', 'LOCAL', 'UNKNOWN', 'SCRIPTED']).optional(),
   answerPurpose: z.enum(['CATALOG_LOOKUP', 'PERSONAL_ROADMAP_READ']).optional(),
   reason: boundedNonblank(120).optional(),
@@ -1265,7 +1306,9 @@ export const companionCapabilitiesSchema = z.object({
   if (!capabilities.enabled && capabilities.reason === 'READY') {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['reason'], message: 'READY capabilities must be enabled' });
   }
-  if (!capabilities.enabled && Object.entries(capabilities.features).some(([feature, available]) => feature !== 'history' && available)) {
+  const unifiedMemory = capabilities.unifiedEnabled && capabilities.unifiedConsentProfile;
+  if (!capabilities.enabled && Object.entries(capabilities.features).some(([feature, available]) =>
+    available && feature !== 'history' && !(feature === 'memory' && unifiedMemory))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ['features'], message: 'Disabled capabilities cannot expose enabled features' });
   }
 });

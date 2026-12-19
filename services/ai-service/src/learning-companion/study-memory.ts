@@ -2,7 +2,9 @@ import { serviceBodyHash } from '@lms/nestjs-common';
 import { aiStudyStateV2Schema } from '@lms/types';
 import type { Prisma } from '../generated/prisma/index.js';
 
-type MemorySource = {
+export type MemorySource = {
+  goal?: string | null;
+  sourcePacketHash?: string;
   id: string;
   ownerId: string;
   conversationId: string;
@@ -49,7 +51,7 @@ export function projectStudyMemoryObservations(session: MemorySource, now = new 
     byTopic.set(topicKey, current);
   }
 
-  return [...byTopic.entries()].slice(0, 10).map(([topicKey, item]) => {
+  return [...byTopic.entries()].slice(0, 20).map(([topicKey, item]) => {
     const observation = `Trong phiên ôn tập đã lưu, người học trả lời đúng ${item.correct}/${item.answered} câu về “${item.topic}”. Đây chỉ là tín hiệu luyện tập của phiên này, chưa xác nhận mức độ thành thạo.`;
     return {
       ownerId: session.ownerId,
@@ -67,6 +69,25 @@ export function projectStudyMemoryObservations(session: MemorySource, now = new 
       expiresAt: session.payloadExpiresAt,
     };
   });
+}
+
+export const memorySourceSelect = {
+  revision: true, id: true, ownerId: true, conversationId: true, status: true, sessionVersion: true,
+  goal: true, sourcePacketHash: true, summary: true, studyState: true, payloadExpiresAt: true, tombstonedAt: true,
+} as const;
+
+export function reviewEvidence(session: MemorySource, topicKey: string, hash: string, now: Date) {
+  const entry = projectStudyMemoryObservations(session, now).find(item => item.topicKey === topicKey);
+  if (!entry || entry.sourceHash !== hash || !session.goal || entry.observedAt > now
+    || +now - +entry.observedAt > 30 * 86400000) return;
+  const state = aiStudyStateV2Schema.parse(session.studyState);
+  const normalize = (value: string) => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
+  const answers = state.quizAnswers!.filter(answer => normalize(answer.focusConcept) === normalize(entry.topic));
+  if (!answers.length) return;
+  const prompts = answers.map(answer => state.quizItems?.find(item => item.id === answer.questionId)?.prompt);
+  return { scope: serviceBodyHash([normalize(session.goal), session.sourcePacketHash, topicKey]),
+    errors: answers.filter(answer => !answer.isCorrect).length, total: answers.length,
+    prompts: prompts.flatMap(prompt => prompt ? [serviceBodyHash(normalize(prompt))] : []) };
 }
 
 export async function persistStudyMemory(tx: Prisma.TransactionClient, session: MemorySource, now = new Date()) {

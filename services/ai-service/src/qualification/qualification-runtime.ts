@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
-import { createCompanionConversationRequestSchema, createCompanionTurnRequestSchema, startOperatorTaskInputSchema,
+import { createCompanionConversationRequestSchema, createCompanionTextTurnRequestSchema, startOperatorTaskInputSchema,
   type CompanionContextRef } from '@lms/types';
 import { QualificationCallBudget, QUALIFICATION_CALL_BUDGET, type QualificationBudgetUsageSnapshot } from '../capabilities/qualification-call-budget.js';
 import { groqBenchmarkWorkloads } from './groq-benchmark.js';
@@ -108,7 +108,7 @@ const manifestSchema = z.object({
   admissions: z.object({
     operator: startOperatorTaskInputSchema.refine(input => input.kind === 'GOAL_TO_SKILLS').optional(),
     conversation: createCompanionConversationRequestSchema.optional(),
-    companion: z.tuple([createCompanionTurnRequestSchema, createCompanionTurnRequestSchema]).optional(),
+    companion: z.tuple([createCompanionTextTurnRequestSchema, createCompanionTextTurnRequestSchema]).optional(),
   }).strict().optional(),
   requestIds: z.object({
     conversationCreate: uuid,
@@ -171,7 +171,7 @@ const manifestSchema = z.object({
   } else if (manifest.deepseekOperatorPricing) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'INVALID_AI_DEEPSEEK_OPERATOR_SCOPE' });
   }
-  const publicContextOnly = (input: z.infer<typeof createCompanionTurnRequestSchema>) =>
+  const publicContextOnly = (input: z.infer<typeof createCompanionTextTurnRequestSchema>) =>
     !input.contextRefs?.some((ref: CompanionContextRef) => ref.kind === 'MY_ROADMAP' || ref.kind === 'LESSON');
   const backupConsentPresent = companionOnly
     ? inputs?.companion?.every(input => input.backupConsent !== undefined) === true

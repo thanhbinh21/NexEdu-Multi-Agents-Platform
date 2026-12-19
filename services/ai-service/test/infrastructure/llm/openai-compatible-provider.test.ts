@@ -1327,6 +1327,9 @@ describe('Groq provider adapter', () => {
   });
 
   it('normalizes nullish, blank, and extra optional fields on ai.main.decision.v2 ANSWER and DELEGATE payloads', () => {
+    const clarification = aiRunDecisionV2Schema.parse(normalizeNullishMainDecisionFields({ schemaVersion: 2,
+      kind: 'CLARIFY', question: 'Bạn muốn ôn chủ đề nào?', field: 'TOPIC', suggestions: ['Redis'], unexpected: true }));
+    expect(clarification).toMatchObject({ field: 'TOPIC', suggestions: ['Redis'] });
     const optionalMemory = aiRunDecisionV2Schema.safeParse(normalizeNullishMainDecisionFields({ schemaVersion: 2,
       kind: 'ANSWER', text: 'Valid response.', sourceRefIds: [], memoryCandidates: [
         { kind: 'SELF_REPORTED_GOAL', topic: 'x'.repeat(121), sourceQuote: 'Mình muốn học SQL.' },

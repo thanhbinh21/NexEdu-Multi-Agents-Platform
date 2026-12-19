@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BookOpen, ChevronDown, GraduationCap, Monitor, Moon, MoreHorizontal, PencilLine, Plus, SlidersHorizontal, Sparkles, Sun } from 'lucide-react';
 import type { AiLearnerPreferenceValueV1, AiProfileBatchUpdateItemV2, AiProfileFieldKeyV2, AiProfileFieldViewV2, AiProfileViewV2, CompanionContextRef, OwnerRoadmapActionOperation, OwnerStructureEditChangeV3, PersonalRoadmapListResult, PersonalRoadmapView, ResolvedCompanionContext, RoadmapCatalogSnapshot } from '@lms/types';
-import { COMPANION_BOUNDS, aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, withReturnIntent } from '@lms/types';
+import { COMPANION_BOUNDS, aiProfileViewV2Schema, aiStudySessionViewV1Schema, companionContextRefSchema, companionConversationViewSchema, resolveStudyCount, withReturnIntent } from '@lms/types';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { AiWorkspaceAuthLoading, AiWorkspaceFrame } from '@/components/ai/ai-workspace-shell';
 import {
@@ -27,6 +27,7 @@ import { AgentChatComposer } from './agent-chat-composer';
 import { AgentChatTimeline } from './agent-chat-timeline';
 import { AgentWorkspaceDraftStatus } from './agent-workspace-draft-status';
 import { AgentWorkspaceSidebar } from './agent-workspace-sidebar';
+import { StudyMemoryManager } from './study-memory-manager';
 import {
   normalizeWorkspaceUrlParams,
   parseUnifiedWorkspaceUrl,
@@ -37,6 +38,7 @@ import {
   resolveWorkspaceHeaderTitle,
   shouldRenderStandaloneOperatorTask,
   clampWorkspaceSplitRatio,
+  parseStudyQuestionCountInput,
   ownedEditMenuOperations,
   verifyWorkflowLinkage,
   workspaceLinkUnavailable,
@@ -403,10 +405,17 @@ function AgentWorkspaceForActor({
   const [activeTurnCancelChanged, setActiveTurnCancelChanged] = useState(false);
   const [studyDialogOpen, setStudyDialogOpen] = useState(false);
   const [studyGoal, setStudyGoal] = useState('');
+  const [studyQuestionCount, setStudyQuestionCount] = useState('');
   const [studyDepth, setStudyDepth] = useState<'SIMPLE' | 'STANDARD' | 'DETAILED'>('STANDARD');
   const [studyBusy, setStudyBusy] = useState(false);
   const [studyError, setStudyError] = useState('');
+  const studyQuestionCountInput = parseStudyQuestionCountInput(studyQuestionCount);
+  const studyCountPreview = studyQuestionCountInput.error ? null : resolveStudyCount(studyGoal, {
+    ...(studyQuestionCountInput.questionCount !== undefined ? { questionCount: studyQuestionCountInput.questionCount } : {}),
+    depth: studyDepth,
+  });
   const [prefsDialogOpen, setPrefsDialogOpen] = useState(false);
+  const [studyMemoryManagerOpen, setStudyMemoryManagerOpen] = useState(false);
   const [profileView, setProfileView] = useState<AiProfileViewV2 | null>(null);
   const profileViewRef = useRef<AiProfileViewV2 | null>(null);
   profileViewRef.current = profileView;
@@ -564,12 +573,14 @@ function AgentWorkspaceForActor({
 
   const openPreferencesDialog = useCallback(() => {
     clearPreferenceDraft();
+    setStudyMemoryManagerOpen(false);
     setPrefsDialogOpen(true);
     void loadPreferences();
   }, [clearPreferenceDraft, loadPreferences]);
 
   const closePreferencesDialog = useCallback(() => {
     setPrefsDialogOpen(false);
+    setStudyMemoryManagerOpen(false);
     prefsLoadGeneration.current += 1;
     setPrefsLoading(false);
     clearPreferenceDraft();
@@ -623,7 +634,7 @@ function AgentWorkspaceForActor({
     const query = new URLSearchParams({ conversation: focusConversationId });
     if (focus) query.set(focus.kind, focus.id);
     if (returnTo) query.set('returnTo', returnTo);
-    navigateWorkspace(query, Boolean(focus), !workflowFocusId);
+    navigateWorkspace(query, true);
   };
 
   const operatorWorkflow = useOperatorWorkflow({
@@ -895,11 +906,40 @@ function AgentWorkspaceForActor({
     startRoadmapPrompt(summary);
   };
 
+  const openStudySessionDialog = (goal?: string) => {
+    setStudyError('');
+    if (goal !== undefined) {
+      setStudyGoal(goal);
+      setStudyQuestionCount('');
+    }
+    if (profileDraft.STUDY_DEPTH === 'SIMPLE' || profileDraft.STUDY_DEPTH === 'STANDARD' || profileDraft.STUDY_DEPTH === 'DETAILED') {
+      setStudyDepth(profileDraft.STUDY_DEPTH);
+    }
+    setStudyDialogOpen(true);
+  };
+
   const handleStartStudySession = async () => {
     if (!actorId || !companion.conversation || studyBusy) return;
     const trimmedGoal = studyGoal.trim();
     if (!trimmedGoal) {
       setStudyError('Hãy nhập mục tiêu hoặc nội dung bạn muốn ôn tập.');
+      return;
+    }
+    const questionCount = parseStudyQuestionCountInput(studyQuestionCount);
+    if (questionCount.error) {
+      setStudyError(questionCount.error);
+      return;
+    }
+    const countResolution = resolveStudyCount(trimmedGoal, {
+      ...(questionCount.questionCount !== undefined ? { questionCount: questionCount.questionCount } : {}),
+      depth: studyDepth,
+    });
+    if (countResolution.status !== 'RESOLVED') {
+      setStudyError(countResolution.status === 'CLARIFY'
+        ? 'Mục tiêu có nhiều số câu chưa thống nhất. Hãy sửa mục tiêu hoặc nhập một số câu cụ thể.'
+        : countResolution.status === 'STOP'
+          ? 'Mục tiêu này yêu cầu dừng phiên ôn tập. Hãy nhập nội dung khác để bắt đầu.'
+          : 'Chưa xác định được số câu. Hãy kiểm tra lại mục tiêu ôn tập.');
       return;
     }
     const sourceRefs = companion.selectedContexts
@@ -918,6 +958,7 @@ function AgentWorkspaceForActor({
           expectedRevision: companion.conversation.revision,
           goal: trimmedGoal,
           depth: studyDepth,
+          ...(questionCount.questionCount !== undefined ? { questionCount: questionCount.questionCount } : {}),
           ...(sourceRefs.length ? { sourceRefs } : {}),
         }),
       },
@@ -933,6 +974,7 @@ function AgentWorkspaceForActor({
     }
     setStudyDialogOpen(false);
     setStudyGoal('');
+    setStudyQuestionCount('');
     void companion.refreshConversation(true);
     void unifiedHistory.loadPage();
     selectFocus({ kind: 'session', id: parsed.data.id });
@@ -1471,7 +1513,9 @@ function AgentWorkspaceForActor({
       headerTitle={resolveWorkspaceHeaderTitle({
         operatorTask: activeWorkflowTask,
         showStandaloneOperator,
-        workspaceTitle: unified ? 'NexEdu AI' : undefined,
+        workspaceTitle: unified
+          ? unifiedHistory.items.find((item) => item.kind === 'CONVERSATION' && item.id === companion.conversationId)?.title?.trim() || 'NexEdu AI'
+          : undefined,
       })}
       headerSubtitle={
         companion.selectedContexts.length
@@ -1508,7 +1552,7 @@ function AgentWorkspaceForActor({
             onClick={openContextPicker}
           >
             <BookOpen className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span className="hidden sm:inline">Nguồn ({companion.selectedContexts.length}/5)</span>
+            <span className="hidden sm:inline">Nguồn học ({companion.selectedContexts.length}/5)</span>
           </Button>
           {unified && companion.conversation && companion.usesUnifiedEngine && (
             <Button
@@ -1521,15 +1565,11 @@ function AgentWorkspaceForActor({
               title="Bắt đầu phiên ôn tập"
               onClick={(event) => {
                 captureDialogReturnFocus(event.currentTarget);
-                setStudyError('');
-                if (profileDraft.STUDY_DEPTH === 'SIMPLE' || profileDraft.STUDY_DEPTH === 'STANDARD' || profileDraft.STUDY_DEPTH === 'DETAILED') {
-                  setStudyDepth(profileDraft.STUDY_DEPTH);
-                }
-                setStudyDialogOpen(true);
+                openStudySessionDialog();
               }}
             >
               <GraduationCap className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span>Ôn tập</span>
+              <span>Bắt đầu ôn tập</span>
             </Button>
           )}
           {unified && actorId && (
@@ -1596,11 +1636,7 @@ function AgentWorkspaceForActor({
                     onClick={() => {
                       dialogReturnFocusRef.current = headerMenuTriggerRef.current;
                       setHeaderMenuOpen(false);
-                      setStudyError('');
-                      if (profileDraft.STUDY_DEPTH === 'SIMPLE' || profileDraft.STUDY_DEPTH === 'STANDARD' || profileDraft.STUDY_DEPTH === 'DETAILED') {
-                        setStudyDepth(profileDraft.STUDY_DEPTH);
-                      }
-                      setStudyDialogOpen(true);
+                      openStudySessionDialog();
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-foreground hover:bg-muted sm:hidden"
                   >
@@ -1753,6 +1789,7 @@ function AgentWorkspaceForActor({
                       : companion.conversation?.roadmapWorkflow?.stage
             }
             autoPreparingTurnId={autoPreparingTurnId}
+            onQuestionReply={companion.replyToQuestion}
             onClarificationReply={(answer) => {
               void companion.sendTurn(answer, companion.consentAcceptedForConversation, false);
             }}
@@ -2057,6 +2094,7 @@ function AgentWorkspaceForActor({
                   onUseStudySummary={canUseUnifiedFocusAction
                     ? (summary, id, label) => prepareRoadmapFromFocus('session', id, label, summary)
                     : undefined}
+                  onContinueStudy={canUseUnifiedFocusAction ? (goal) => openStudySessionDialog(goal) : undefined}
                   onPrepareRoadmapFromArtifact={canUseUnifiedFocusAction
                     ? (summary, id, label) => prepareRoadmapFromFocus('artifact', id, label, summary)
                     : undefined}
@@ -2654,11 +2692,42 @@ function AgentWorkspaceForActor({
                 onChange={(e) => setStudyDepth(e.target.value as 'SIMPLE' | 'STANDARD' | 'DETAILED')}
                 className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm font-normal"
               >
-                <option value="SIMPLE">Đơn giản (5 câu hỏi trọng tâm)</option>
-                <option value="STANDARD">Trung bình (7 câu hỏi · mặc định)</option>
-                <option value="DETAILED">Chi tiết (10 câu hỏi chuyên sâu)</option>
+                <option value="SIMPLE">Đơn giản</option>
+                <option value="STANDARD">Trung bình</option>
+                <option value="DETAILED">Chi tiết</option>
               </select>
             </label>
+            <div className="grid gap-1">
+              <label htmlFor="unified-study-count" className="font-medium">Số câu tùy chỉnh (1–20)</label>
+              <Input
+                id="unified-study-count"
+                type="number"
+                min={1}
+                max={20}
+                step={1}
+                inputMode="numeric"
+                value={studyQuestionCount}
+                onChange={(event) => setStudyQuestionCount(event.target.value)}
+                aria-invalid={Boolean(studyQuestionCountInput.error)}
+                aria-describedby="unified-study-count-help"
+                placeholder="Để trống để tự chọn"
+              />
+              <p id="unified-study-count-help" className="text-[11px] text-muted-foreground">
+                Nếu mục tiêu có ghi số câu, số đó sẽ được ưu tiên khi để trống.
+              </p>
+              {studyQuestionCountInput.error && <p role="alert" className="text-destructive">{studyQuestionCountInput.error}</p>}
+            </div>
+            {studyGoal.trim() && !studyQuestionCountInput.error && studyCountPreview?.status === 'RESOLVED' && (
+              <p role="status" className="text-muted-foreground">
+                Dự kiến {studyCountPreview.questionTarget} câu.{studyCountPreview.limitNotice ? ` ${studyCountPreview.limitNotice}` : ''}
+              </p>
+            )}
+            {studyGoal.trim() && studyCountPreview?.status === 'CLARIFY' && (
+              <p role="alert" className="text-destructive">Mục tiêu có nhiều số câu chưa thống nhất. Hãy sửa mục tiêu hoặc nhập một số câu cụ thể.</p>
+            )}
+            {studyGoal.trim() && studyCountPreview?.status === 'STOP' && (
+              <p role="status" className="text-muted-foreground">Mục tiêu này yêu cầu dừng phiên ôn tập.</p>
+            )}
             <p className="text-muted-foreground">
               Nguồn đang chọn: {companion.selectedContexts.filter((c) => (c.ref.kind === 'ITEM' && !c.ref.roadmapId) || c.ref.kind === 'PUBLIC_ROADMAP' || c.ref.kind === 'SKILL_ROADMAP').length}/5 nguồn công khai (nếu bỏ trống hệ thống tự tìm mục phù hợp).
             </p>
@@ -2691,6 +2760,25 @@ function AgentWorkspaceForActor({
           <DialogDescription className="text-xs text-muted-foreground">
             Chỉ lưu thông tin bạn chủ động xác nhận (hiệu lực 365 ngày, có thể sửa hoặc quên từng trường). Yêu cầu hiện tại trong hội thoại luôn ưu tiên hơn Hồ sơ AI.
           </DialogDescription>
+          {unified && actorId && (
+            <div className="mt-3 space-y-3">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-expanded={studyMemoryManagerOpen}
+                aria-controls="study-memory-manager"
+                onClick={() => setStudyMemoryManagerOpen((open) => !open)}
+              >
+                {studyMemoryManagerOpen ? 'Ẩn ghi nhớ học tập' : 'Quản lý ghi nhớ học tập'}
+              </Button>
+              <div id="study-memory-manager" hidden={!studyMemoryManagerOpen}>
+                {studyMemoryManagerOpen && (
+                  <StudyMemoryManager key={actorId} actorId={actorId} />
+                )}
+              </div>
+            </div>
+          )}
           <div className="my-2 space-y-3 text-xs">
             {prefsLoading && <p role="status" className="text-muted-foreground">Đang tải Hồ sơ AI…</p>}
             {profileView && (() => {

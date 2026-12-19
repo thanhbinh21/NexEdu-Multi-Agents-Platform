@@ -3,7 +3,8 @@ import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import {
   AI_ANALYSIS_MAX_CELLS, aiLearningMemoryCandidateV1Schema,
-  AI_ANALYSIS_BODY_MAX_CHARS, AI_REQUEST_MAX_BYTES, COMPANION_BOUNDS, RESEARCH_BOUNDS, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS, aiCapabilitySchema, aiRunDecisionV1Schema, aiRunDecisionV2Schema, companionGenerationInputSchema,
+  AI_ANALYSIS_BODY_MAX_CHARS, AI_REQUEST_MAX_BYTES, COMPANION_BOUNDS, RESEARCH_BOUNDS, RESEARCH_GRAPH_BOUNDS, RESEARCH_GRAPH_V2_BOUNDS,
+  aiCapabilitySchema, aiRunDecisionV1Schema, aiRunDecisionV2Schema, companionClarificationFieldSchema, companionGenerationInputSchema,
   companionReadDecisionInputV1Schema, companionReadDecisionV1Schema, projectConstraintsV1Schema,
   researchEvidenceV1Schema, researchModeSchema, researchObservationV1Schema, researchOutputProfileSchema,
   researchDecisionV1Schema, researchLegacyPlanV2Schema, researchPlanV1Schema, researchPlanV2QualityWriterSchema, researchPlanV2BriefWriterSchema,
@@ -169,8 +170,14 @@ export function normalizeNullishMainDecisionFields(raw: unknown): unknown {
     return cleanedAnswer;
   }
   if (value.kind === 'CLARIFY') {
-    const cleanedClarify = pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'question', 'memoryCandidates']));
+    const cleanedClarify = pickAllowedKeys(value, new Set(['schemaVersion', 'kind', 'question', 'field', 'suggestions', 'memoryCandidates']));
     if (typeof cleanedClarify.question === 'string') cleanedClarify.question = clampUnicodeText(cleanedClarify.question, 2_000);
+    if (!companionClarificationFieldSchema.safeParse(cleanedClarify.field).success) delete cleanedClarify.field;
+    const suggestion = Array.isArray(cleanedClarify.suggestions)
+      ? cleanedClarify.suggestions.find((item): item is string => typeof item === 'string' && item.trim().length > 0)?.trim()
+      : undefined;
+    if (suggestion) cleanedClarify.suggestions = [clampUnicodeText(suggestion, 200) ?? suggestion.slice(0, 200)];
+    else delete cleanedClarify.suggestions;
     return cleanedClarify;
   }
   if (value.kind === 'READ') {
@@ -460,12 +467,16 @@ export const unifiedModelOutputs = new Map<string,z.ZodType<Record<string,unknow
   ['ai.study.batch.v1', z.object({
     schemaVersion: z.literal(1),
     questions: z.array(z.object({
+      agendaIndex: z.number().int().min(1).max(20).optional(),
       prompt: modelText(2_000),
       choices: z.array(modelText(500)).length(4),
       correctIndex: z.number().int().min(0).max(3),
       explanation: modelText(2_000),
       focusConcept: modelText(240),
-    }).strict()).min(5).max(10),
+      difficulty: z.enum(['BASIC', 'APPLICATION']).optional(),
+      questionType: z.enum(['RECALL', 'DISTINCTION', 'SCENARIO', 'CODE']).optional(),
+      sourceRefIds: z.array(z.string().min(1).max(160)).max(12).optional(),
+    }).strict()).min(1).max(20),
     sourceRefIds,
     limitations,
   }).strict()],

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { persistStudyMemory, projectStudyMemoryObservations } from '../../src/learning-companion/study-memory.js';
 
+import { projectLearnerMemory, selectPersonalizationScope } from '../../src/learning-companion/unified-context.js';
+import { UnifiedCompanionService } from '../../src/learning-companion/unified-companion.service.js';
+import { UnifiedWorkspaceService } from '../../src/learning-companion/unified-workspace.service.js';
+
 const at = new Date('2026-12-11T10:00:00.000Z');
 const session = {
   id: '00000000-0000-4000-8000-000000000001',
@@ -115,3 +119,78 @@ function applyMemoryUpdate(row: any, data: any) {
   for (const [key, value] of Object.entries(data)) row[key] = typeof value === 'object' && value !== null && 'increment' in value
     ? row[key] + (value as { increment: number }).increment : value;
 }
+
+describe('opt-in review', () => {
+  const text = 'Ôn tiếp phần mình từng sai';
+  function evidence(id: string, correct: boolean, goal = 'HTTP') {
+    const sourceSession = { ...session, id, goal, sourceRefs: [], studyState: { ...session.studyState,
+      quizAnswers: [{ ...session.studyState.quizAnswers[0], isCorrect: correct }] } };
+    return { ...projectStudyMemoryObservations(sourceSession, at)[0], id, revision: 1, tombstonedAt: null, sourceSession };
+  }
+  it('pins both distinct sessions, isolates scope and ignores stale evidence', () => {
+    expect(selectPersonalizationScope(text).intent).toBe('PERSONALIZED_REVIEW');
+    const rows = [evidence('a', false), evidence('b', false), evidence('c', false, 'Redis')];
+    const result = projectLearnerMemory(rows, text, at);
+    expect(result.refs.map(ref => ref.id)).toEqual(['a','b','c']);
+    expect(result.constraints[0]).toContain('củng cố');
+    expect(result.constraints[1]).toContain('kiểm tra lại');
+    expect(projectLearnerMemory(rows, text, new Date(+at + 31 * 86400000)).refs).toEqual([]);
+    expect(projectLearnerMemory([{ ...rows[0], sourceHash: 'changed' }], text, at).refs).toEqual([]);
+  });
+  it('distinguishes two corrected sessions from one answer and repeated prompts', () => {
+    function completed(id: string, prompt: string) {
+      const row = evidence(id, true);
+      const source = row.sourceSession;
+      const quizItems = Array.from({ length: 5 }, (_, i) => ({
+        id: i ? '00000000-0000-4000-8000-00000000002' + i : session.studyState.quizAnswers[0].questionId, index: i + 1,
+        prompt: i ? 'Question ' + i : prompt, choices: ['a', 'b', 'c', 'd'],
+        correctIndex: 1, explanation: 'Explanation', focusConcept: 'HTTP caching',
+      }));
+      return { ...row, sourceSession: { ...source, studyState: { ...source.studyState, questionTarget: 5, quizItems } } };
+    }
+    const first = completed('a', 'Cache hit?');
+    expect(projectLearnerMemory([first], text, at).constraints[0]).toContain('kiểm tra lại');
+    expect(projectLearnerMemory([first, completed('b', 'Cache hit?')], text, at).constraints[0]).toContain('kiểm tra lại');
+    const trend = projectLearnerMemory([first, completed('b', 'Cache miss?'), evidence('c', false)], text, at);
+    expect(trend.constraints[0]).toContain('thử câu vận dụng');
+    expect(trend.constraints.join('')).not.toContain('Cache hit?');
+  });
+
+  it('preserves every answered concept through position twenty', () => {
+    const quizAnswers = Array.from({ length: 20 }, (_, index) => ({
+      ...session.studyState.quizAnswers[0], index: index + 1, focusConcept: 'Topic ' + (index + 1),
+      questionId: '00000000-0000-4000-8000-' + String(index + 1).padStart(12, '0'), isCorrect: index < 19,
+    }));
+    const entries = projectStudyMemoryObservations({ ...session, studyState: {
+      ...session.studyState, questionTarget: 20, currentQuestionIndex: 20, quizAnswers,
+    } }, at);
+    expect(entries).toHaveLength(20);
+    expect(entries[19].observation).toContain('0/1');
+  });
+
+  it('keeps both Main and direct Study calls out of memory without scoped export approval', async () => {
+    const findMany = vi.fn();
+    const runtime = {
+      prisma: { aiLearnerMemory: { findMany } },
+      routeConsentFor: vi.fn(async () => ({ approvedRoutes: [{ dataClasses: ['GENERAL'] }] })),
+    };
+    for (const taskClass of ['GROUNDED_CHAT', 'STUDY_TURN'] as const) {
+      const result = await UnifiedCompanionService.prototype.personalizationFor.call(
+        runtime as any, { userId: 'a' } as any, {} as any, text, taskClass);
+      expect(result.personalizationWithMemory).toBeUndefined();
+      expect(result.memoryConstraints).toEqual([]);
+    }
+    expect(findMany).not.toHaveBeenCalled();
+  });
+
+  it('forgets by owner and revision and accepts a lost acknowledgment', async () => {
+    const updateMany = vi.fn().mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 });
+    const findFirst = vi.fn().mockResolvedValueOnce({ revision: 2 }).mockResolvedValue(null);
+    const service = new UnifiedWorkspaceService({ consentProfile: vi.fn(), prisma: { aiLearnerMemory: { updateMany, findFirst } } } as any);
+    const actor = {userId: 'a'} as any;
+    await service.forgetMemory(actor, 'id', 1);
+    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({where: expect.objectContaining({ownerId:'a', revision:1, tombstonedAt:null}), data:expect.objectContaining({topic:'', observation:null})}));
+    await service.forgetMemory(actor, 'id', 1);
+    await expect(service.forgetMemory({userId:'b'} as any, 'id', 1)).rejects.toThrow();
+  });
+});

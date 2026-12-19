@@ -371,6 +371,285 @@ async function aiRequest(page: Page, path: string, method = 'GET', data?: unknow
   }
 }
 
+test.describe('V2 Study Coach', () => {
+  test('navigation, reflow and lost answer ACK preserve one graded response', async ({ page }) => {
+    test.setTimeout(180_000);
+    await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+    const fixture = await createGroup02ReaderFixture(page, true, true);
+    try {
+      const { conversationId, sessionId } = fixture.result.openTarget;
+      const path = `/api/learning-companion/conversations/${conversationId}/sessions/${sessionId}`;
+      const writes: string[] = [];
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (request.method() === 'POST' && url.pathname.includes('/sessions')) writes.push(url.pathname);
+      });
+      await page.setViewportSize({ width: 1884, height: 833 });
+      await page.goto(`${origin}/ai?conversation=${conversationId}&session=${sessionId}`);
+      const panel = page.locator('[aria-labelledby="unified-workspace-focus-title"]');
+      const first = panel.getByRole('button', { name: /Mọi hàng bên trái/ });
+      await expect(first).toBeVisible({ timeout: 30_000 });
+      for (const [width, height] of [[1884, 833], [1366, 768], [390, 844], [320, 640]]) {
+        await page.setViewportSize({ width, height });
+        await expect(first).toBeVisible();
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      }
+      await page.setViewportSize({ width: 1366, height: 768 });
+      const expand = panel.getByRole('button', { name: /Mở rộng/ });
+      const collapse = panel.getByRole('button', { name: /Thu về chia đôi/ });
+      await expect(expand.or(collapse)).toBeVisible();
+      if (await expand.isVisible()) await expand.click();
+      await expect(collapse).toBeVisible();
+      await collapse.click();
+      const separator = page.getByRole('separator', { name: 'Điều chỉnh kích thước khung chat' });
+      for (const [key, limit] of [['Home', 'aria-valuemin'], ['End', 'aria-valuemax']] as const) {
+        await separator.press(key);
+        await expect(separator).toHaveAttribute('aria-valuenow', (await separator.getAttribute(limit))!);
+      }
+      const container = page.locator('[data-workspace-layout]');
+      for (const width of [693, 692, 691]) {
+        await container.evaluate((el, px) => { el.style.flex = 'none'; el.style.width = px + 'px'; }, width);
+        await expect(separator).toHaveCount(width < 692 ? 0 : 1);
+        expect(await container.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+      await container.evaluate(el => { el.style.removeProperty('flex'); el.style.removeProperty('width'); });
+      await expect(separator).toBeVisible();
+      await panel.getByRole('button', { name: /Hủy phiên/ }).click({ timeout: 8000 });
+      await expect(page.getByRole('button', { name: 'Tiếp tục ôn', exact: true }).last()).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(first).toBeEnabled();
+      await panel.getByRole('button', { name: /Quay lại hội thoại/ }).click();
+      await expect(panel).toBeHidden();
+      await page.goBack();
+      await expect(first).toBeVisible({ timeout: 20_000 });
+      expect(writes).toEqual([]);
+      const initial = (await (await aiRequest(page, path)).json()).data;
+      expect(initial.currentAnswer).toBeUndefined();
+      let committed = false;
+      await page.route('**' + path + '/responses', async route => {
+        const response = await route.fetch({ maxRetries: 0 });
+        committed = response.ok();
+        await route.abort('failed');
+      }, { times: 1 });
+      await first.press('Enter');
+      await expect.poll(() => committed).toBe(true);
+      await page.reload();
+      await expect(panel.getByText(/Giải thích ngắn|Đáp án đúng/).first()).toBeVisible({ timeout: 20_000 });
+      const recovered = (await (await aiRequest(page, path)).json()).data;
+      expect(recovered).toMatchObject({ stage: 'REVEALED', currentAnswer: { selectedIndex: 0, isCorrect: true } });
+      expect(recovered.revision).toBeGreaterThan(initial.revision);
+      expect(writes).toEqual([path + '/responses']);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  for (const action of ['cancel', 'finish'] as const) {
+    test(`UI04 explicit ${action} applies once`, async ({ page }) => {
+      test.setTimeout(150_000);
+      await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+      const fixture = await createGroup02ReaderFixture(page, true, true);
+      try {
+        const { conversationId, sessionId } = fixture.result.openTarget;
+        const path = `/api/learning-companion/conversations/${conversationId}/sessions/${sessionId}`;
+        const writes: string[] = [];
+        page.on('request', request => {
+          if (request.method() === 'POST' && request.url().includes(path)) writes.push(new URL(request.url()).pathname);
+        });
+        await page.goto(`${origin}/ai?conversation=${conversationId}&session=${sessionId}`);
+        const panel = page.locator('[aria-labelledby="unified-workspace-focus-title"]');
+        await expect(panel.getByRole('button', { name: /Chỉ hàng khớp/ })).toBeEnabled({ timeout: 30_000 });
+        if (action === 'cancel') {
+          await panel.getByRole('button', { name: /Hủy phiên ôn tập/ }).click();
+          await expect(page.getByRole('button', { name: 'Tiếp tục ôn', exact: true })).toBeFocused();
+          expect(writes).toEqual([]);
+        } else {
+          await panel.getByRole('button', { name: /Chỉ hàng khớp/ }).press('Space');
+          await expect(panel.getByRole('button', { name: /Kết thúc/ })).toBeVisible({ timeout: 15_000 });
+        }
+        const response = page.waitForResponse(r => r.url().endsWith(path + '/' + action) && r.request().method() === 'POST');
+        if (action === 'cancel') await page.getByRole('button', { name: 'Hủy phiên', exact: true }).click();
+        else await panel.getByRole('button', { name: /Kết thúc/ }).click();
+        const result = await response;
+        expect(result.ok()).toBe(true);
+        const data = (await result.json()).data;
+        if (action === 'cancel') {
+          expect(data.status).toBe('CANCELLED');
+          expect(data.quizSummary).toBeUndefined();
+        } else expect(data).toMatchObject({ status: 'COMPLETED', quizSummary: {
+          targetCount: 5, answeredCount: 1, wrongCount: 1, correctCount: 0, unansweredCount: 4,
+        } });
+        expect(writes).toEqual(action === 'cancel' ? [path + '/cancel'] : [path + '/responses', path + '/finish']);
+      } finally { await fixture.cleanup(); }
+    });
+  }
+
+  for (const mode of ['option', 'text'] as const) {
+    test(`LIVE clarification ${mode}`, async ({ page }) => {
+      test.skip(process.env.E2E_CLARIFICATION !== mode, 'Explicitly selected provider case');
+      test.setTimeout(420_000);
+      await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+      await page.getByRole('button', { name: 'Hội thoại mới', exact: true }).first().click();
+      const composer = page.locator('#workspace-composer');
+      await composer.fill(mode === 'text'
+        ? 'Mình cần bạn phân tích ngắn gọn một chủ đề lập trình cụ thể do mình chọn và cho ví dụ bằng tiếng Việt. Đừng tự chọn chủ đề thay mình.'
+        : 'Hãy giải thích ngắn gọn một khái niệm lập trình bằng tiếng Việt và cho một ví dụ. Mình chưa chọn chủ đề.');
+      const turns: string[] = [];
+      page.on('request', request => {
+        if (request.method() === 'POST' && request.url().endsWith('/turns')) turns.push(request.url());
+      });
+      await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+      const consent = page.getByRole('button', { name: /Đồng ý và tiếp tục/ });
+      if (await consent.waitFor({ timeout: 8000 }).then(() => true, () => false)) await consent.click();
+      const card = page.getByRole('region', { name: 'Làm rõ yêu cầu' });
+      const field = card.getByRole('textbox');
+      await expect(field).toBeVisible({ timeout: 180_000 });
+      await field.fill('Kiểu dữ liệu trong TypeScript');
+      await page.reload();
+      await expect(field).toHaveValue('Kiểu dữ liệu trong TypeScript', { timeout: 25_000 });
+      await composer.fill('Bản nháp độc lập');
+      const option = card.locator('button[type=button]');
+      expect(await option.count()).toBeLessThanOrEqual(1);
+      const reply = page.waitForResponse(r => r.url().endsWith('/turns') && r.request().method() === 'POST');
+      if (mode === 'option') await option.click({ timeout: 5000 });
+      else await field.press('Enter');
+      const result = await reply;
+      expect(result.status()).toBe(202);
+      const { data } = await result.json();
+      await expect(field).toHaveCount(0);
+      await expect(composer).toHaveValue('Bản nháp độc lập');
+      await composer.clear();
+      await expect(card.getByText('Đã hoàn tất')).toBeVisible({ timeout: 180_000 });
+      const answer = (await (await aiRequest(page, new URL(result.url()).pathname + '/' + data.turnId)).json()).data;
+      expect(answer.status).toBe('COMPLETED');
+      expect(answer.clarification).toBeUndefined();
+      expect(answer.result.blocks.length).toBeGreaterThan(0);
+      if (mode === 'text') expect(JSON.stringify(answer.result.blocks)).toMatch(/TypeScript/i);
+      expect(turns).toHaveLength(2);
+      expect(turns[0]).toBe(turns[1]);
+    });
+  }
+
+  test('forget only the selected Redis demo signals while keeping session history', async ({ page }) => {
+    const id = process.env.E2E_COACH_FORGET_SESSION;
+    test.skip(!id, 'Requires an explicitly scoped demo session');
+    test.setTimeout(180_000);
+    await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+    const { resolveAndVerifyDevelopmentTargets } = await new Function('specifier', 'return import(specifier)')(
+      pathToFileURL(resolve('scripts/lib/development-targets.mjs')).href);
+    const [target] = await resolveAndVerifyDevelopmentTargets(['ai']);
+    process.env.DATABASE_URL_AI = target.connectionString;
+    const db = new PrismaService();
+    try {
+      const demo = await db.aiStudySession.findUniqueOrThrow({ where: { id: id! } });
+      expect(demo.status).toBe('COMPLETED');
+      expect(demo.goal).toMatch(/^Ôn tập Redis với Study Coach, (?:3|5|8|10|15|20) câu trắc nghiệm, mỗi lần một câu\.$/u);
+      const signals = await db.aiLearnerMemory.findMany({ where: {
+        sourceSessionId: demo.id, kind: 'FORMATIVE_PROGRESS', tombstonedAt: null,
+      }, select: { id: true, revision: true } });
+      expect(signals.length).toBeGreaterThan(0);
+      const path = '/api/learning-companion/memories';
+      const list = async () => {
+        const result = await aiRequest(page, path);
+        expect(result.status()).toBe(200);
+        return new Set((await result.json()).data.items.map((item: { id: string }) => item.id));
+      };
+      const before = await list();
+      for (const signal of signals) expect(before.has(signal.id)).toBe(true);
+      for (const signal of signals) {
+        const url = path + '/' + signal.id + '?revision=' + signal.revision;
+        expect((await aiRequest(page, url, 'DELETE')).ok()).toBe(true);
+        if (signal === signals[0]) expect((await aiRequest(page, url, 'DELETE')).ok()).toBe(true);
+      }
+      const after = await list();
+      for (const signal of signals) expect(after.has(signal.id)).toBe(false);
+      expect(await db.aiStudySession.findUniqueOrThrow({ where: { id: demo.id }, select: { status: true, revision: true } }))
+        .toEqual({ status: 'COMPLETED', revision: demo.revision });
+    } finally {
+      await db.$disconnect();
+    }
+  });
+
+  for (const count of [3, 5, 8, 10, 12, 15, 20]) {
+    test(`LIVE exact count ${count}`, async ({ page }) => {
+      test.skip(process.env.E2E_COACH_COUNT !== String(count), 'One explicitly selected provider case per run');
+      test.setTimeout(600_000);
+      await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
+      if (count === 12) {
+        const profile = (await (await aiRequest(page, '/api/learning-companion/capabilities')).json()).data.unifiedConsentProfile;
+        const created = await aiRequest(page, '/api/learning-companion/conversations', 'POST', {
+          requestId: randomUUID(), engineVersion: 'UNIFIED_V1', workflowMode: 'CHAT',
+          consent: { accepted: true, termsVersion: profile.termsVersion, profileVersion: profile.profileVersion },
+        });
+        expect(created.status()).toBe(201);
+        await page.goto(`${origin}/ai?conversation=${(await created.json()).data.conversationId}`);
+        await page.getByTestId('workspace-study-trigger').click();
+        await page.locator('#unified-study-goal').fill('Ôn tập Redis');
+        await page.locator('#unified-study-depth').selectOption('SIMPLE');
+        await page.locator('#unified-study-count').fill('12');
+        await expect(page.getByText(/Dự kiến 12 câu/)).toBeVisible();
+        await page.getByRole('button', { name: 'Bắt đầu ôn tập', exact: true }).click();
+      } else {
+        await page.getByRole('button', { name: /Hội thoại mới/ }).first().click();
+        const goal = count === 5
+          ? 'Ôn tập Redis với Study Coach, 5 câu trắc nghiệm, dựa trên phần mình từng sai về Redis.'
+          : `Ôn tập Redis với Study Coach, ${count} câu trắc nghiệm, mỗi lần một câu.`;
+        await page.locator('#workspace-composer').fill(goal);
+        await page.getByRole('button', { name: 'Gửi', exact: true }).click();
+        const consent = page.getByRole('button', { name: /Đồng ý và tiếp tục/ });
+        if (await consent.waitFor({ timeout: 5000 }).then(() => true, () => false)) await consent.click();
+      }
+      const panel = page.locator('[aria-labelledby="unified-workspace-focus-title"]');
+      const open = page.getByRole('button', { name: /Mở phiên ôn tập|Tiếp tục ôn/ }).first();
+      await expect(panel.or(open).first()).toBeVisible({ timeout: 180_000 });
+      if (!await panel.isVisible()) await open.click();
+      await expect(panel.getByText(`Câu 1/${count}`, { exact: true })).toBeVisible({ timeout: 90_000 });
+      const query = new URL(page.url()).searchParams;
+      const path = `/api/learning-companion/conversations/${query.get('conversation')}/sessions/${query.get('session')}`;
+      const read = async () => {
+        const response = await aiRequest(page, path);
+        expect(response.status()).toBe(200);
+        return (await response.json()).data;
+      };
+      const posts: string[] = [];
+      page.on('request', request => {
+        if (request.method() === 'POST' && request.url().includes(path)) posts.push(new URL(request.url()).pathname);
+      });
+      const seen = new Set<string>();
+      let correct = 0;
+      for (let index = 1; index <= count; index++) {
+        const session = await read();
+        expect(session).toMatchObject({ questionTarget: count, currentQuestionIndex: index, stage: 'QUESTION' });
+        expect(session.currentAnswer).toBeUndefined();
+        expect(session.question.prompt).not.toMatch(/Study Coach|mỗi lần một câu|bộ \d+ câu/iu);
+        expect(session.quizItems).toBeUndefined();
+        expect(session.explanation).toBeUndefined();
+        expect(seen.has(session.question.id)).toBe(false);
+        seen.add(session.question.id);
+        const choices = panel.getByRole('group', { name: /Các lựa chọn trắc nghiệm/ }).getByRole('button');
+        await expect(choices).toHaveCount(4);
+        const answer = page.waitForResponse(r => r.url().endsWith(path + '/responses') && r.request().method() === 'POST');
+        await choices.nth(index % 4).press(index % 2 ? 'Enter' : 'Space');
+        const graded = (await (await answer).json()).data;
+        expect(graded.stage).toBe('REVEALED');
+        correct += Number(graded.currentAnswer.isCorrect);
+        if (index === 13 && count === 20) {
+          await page.reload();
+          await expect(panel.getByText('Câu 13/20', { exact: true })).toBeVisible({ timeout: 30_000 });
+          expect(await read()).toMatchObject({ revision: graded.revision, currentAnswer: graded.currentAnswer });
+        }
+        if (index === count) await expect(panel.getByRole('button', { name: /Kết thúc/ })).toHaveCount(0);
+        const next = page.waitForResponse(r => r.url().endsWith(path + '/next') && r.request().method() === 'POST');
+        await panel.getByRole('button', { name: index === count ? /Xem tổng kết/ : /Câu tiếp theo/ }).click();
+        expect((await next).ok()).toBe(true);
+      }
+      expect(posts.filter(url => url.endsWith('/responses'))).toHaveLength(count);
+      expect(posts.filter(url => url.endsWith('/next'))).toHaveLength(count);
+      expect(await read()).toMatchObject({ status: 'COMPLETED', quizSummary: { correctCount: correct, answeredCount: count, targetCount: count, wrongCount: count - correct, unansweredCount: 0 } });
+    });
+  }
+});
+
 test('AI-02 grades once and distinguishes explanation loading without provider dispatch', async ({ page }) => {
   test.setTimeout(120_000);
   await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
@@ -444,7 +723,8 @@ async function createGroup02ReaderFixture(page: Page, review: boolean, batch = f
       await db.$transaction(async tx => {
         await tx.aiUnifiedArtifact.deleteMany({ where: { id: artifactId, conversationId, ownerId: conversation.ownerId } });
         await tx.aiUnifiedRun.deleteMany({ where: { id: runId, conversationId, ownerId: conversation.ownerId } });
-        if (batch) await tx.aiStudySessionCommand.deleteMany({ where: { sessionId, conversationId, ownerId: conversation.ownerId, kind: 'RESPOND', turnId: null } });
+        if (batch) await tx.aiStudySessionCommand.deleteMany({ where: { sessionId, conversationId, ownerId: conversation.ownerId, kind: { in: ['RESPOND', 'CANCEL', 'FINISH'] }, turnId: null } });
+        if (batch) await tx.aiLearnerMemory.deleteMany({ where: { sourceSessionId: sessionId, conversationId, ownerId: conversation.ownerId } });
         await tx.aiStudySession.deleteMany({ where: { id: sessionId, conversationId, ownerId: conversation.ownerId } });
         await tx.learningCompanionConversation.deleteMany({ where: { id: conversationId, ownerId: conversation.ownerId } });
       });
@@ -1507,7 +1787,7 @@ test('synthetic optimistic turn retry looks up the original and preserves the ne
   expect(unexpectedMutations).toEqual([]);
 });
 
-for (const outcome of ['success', 'unavailable'] as const) {
+for (const outcome of ['success', 'unavailable', 'clarification-option', 'clarification-text'] as const) {
 test(`synthetic response loading and ${outcome} states stay inline at desktop and narrow widths`, async ({ page }) => {
   test.skip(!process.env.E2E_STUDENT_FREE_EMAIL || !process.env.E2E_PASSWORD, 'Requires configured development learner credentials.');
   test.setTimeout(90_000);
@@ -1532,6 +1812,16 @@ test(`synthetic response loading and ${outcome} states stay inline at desktop an
     bounds: { skills: 3, calls: 4, tools: 8, activeMs: 60_000 },
   };
   const turns: Record<string, unknown>[] = [];
+  const questionTurnId = randomUUID();
+  const optionId = randomUUID();
+  const replies: unknown[] = [];
+  const isCard = outcome.startsWith('clarification-');
+  if (isCard) turns.push({ turnId: questionTurnId, sequence: 1, status: 'COMPLETED', revision: 1,
+    createdAt: new Date().toISOString(), inputText: 'Hãy phân tích giúp mình.', clarification: {
+      rootTurnId: questionTurnId, questionTurnId, revision: 1, field: 'TOPIC', status: 'OPEN',
+      question: 'Bạn muốn phân tích chủ đề nào?', expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      options: outcome === 'clarification-option' ? [{ id: optionId, label: 'Redis TTL' }] : [],
+    } });
   const unexpectedMutations: string[] = [];
   let turnPosts = 0;
   let draftRevision = 0;
@@ -1585,6 +1875,15 @@ test(`synthetic response loading and ${outcome} states stay inline at desktop an
     }
     if (method === 'POST' && path === `/api/learning-companion/conversations/${conversationId}/turns`) {
       turnPosts++;
+      if (isCard) {
+        replies.push(request.postDataJSON());
+        const responseTurnId = randomUUID();
+        Object.assign(turns[0]!.clarification as object, { status: 'RESOLVED', responseTurnId });
+        turns.push({ turnId: responseTurnId, sequence: 2, status: 'COMPLETED', revision: 1, createdAt: new Date().toISOString(),
+          result: { blocks: [{ text: 'Đã phân tích chủ đề.', evidence: 'GENERAL', citationRefs: [] }],
+            groundingStatus: 'GENERAL', supportingSources: [], relatedResources: [] } });
+        return ok({ conversationId, turnId: responseTurnId, revision: 3 }, 202);
+      }
       if (turnPosts === 1) {
         const turnId = randomUUID();
         const body = request.postDataJSON() as { text?: string; message?: string };
@@ -1617,6 +1916,32 @@ test(`synthetic response loading and ${outcome} states stay inline at desktop an
   const initialMainText = await page.locator('main').innerText();
   expect(initialMainText).not.toMatch(/SAFE_OFF|INFERENCE_READY|CREATE_READY|OPENROUTER_HOLD|readyz|health/iu);
   await expect(page.getByText('NexEdu AI đang trả lời...', { exact: true })).toHaveCount(0);
+  if (isCard) {
+    const field = page.getByRole('textbox', { name: 'Câu trả lời của bạn' });
+    await field.fill('Cơ sở dữ liệu');
+    await field.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+    await field.press('Shift+Enter');
+    await field.pressSequentially('PostgreSQL');
+    const draft = await field.inputValue();
+    expect(draft).toContain('\n');
+    await page.reload();
+    await expect(field).toHaveValue(draft);
+    await composer.fill('Soạn riêng');
+    expect(replies).toEqual([]);
+    const option = page.getByRole('button', { name: 'Redis TTL', exact: true });
+    const suggested = outcome === 'clarification-option';
+    await expect(option).toHaveCount(suggested ? 1 : 0);
+    if (suggested) await option.click();
+    else await field.press('Enter');
+    await expect(field).toHaveCount(0);
+    expect(replies).toEqual([expect.objectContaining({ clarificationReply: {
+      rootTurnId: questionTurnId, questionTurnId, revision: 1,
+      answer: suggested ? { kind: 'OPTION', optionId } : { kind: 'TEXT', text: draft },
+    } })]);
+    await expect(composer).toHaveValue('Soạn riêng');
+    expect(unexpectedMutations).toEqual([]);
+    return;
+  }
   await composer.fill('Explain SQL joins.');
   const firstSend = page.getByRole('button', { name: 'Gửi', exact: true }).click();
   await admissionStartedPromise;
@@ -2408,7 +2733,7 @@ test('Final Phase LIVE: First-message stability, Batch Quiz (binhdev auto + manu
   expect(firstSendStats.capsFlash).toBe(0);
 
   // 2. Automatic Study Coach activation -> Batch MCQ Quiz on binhdev
-  await page.locator('#workspace-composer').fill('Hãy tạo một bài ôn tập kiểm tra kiến thức về PostgreSQL B-Tree Index với Study Coach.');
+  await page.locator('#workspace-composer').fill('Hãy tạo bài ôn tập 3 câu trắc nghiệm về PostgreSQL B-Tree Index với Study Coach, mỗi lần một câu.');
   await page.getByRole('button', { name: 'Gửi', exact: true }).click();
   const openAutoCoachBtn = page.getByRole('button', { name: /Mở phiên ôn tập/ }).first();
   await expect(openAutoCoachBtn).toBeVisible({ timeout: 120_000 });
@@ -2430,8 +2755,7 @@ test('Final Phase LIVE: First-message stability, Batch Quiz (binhdev auto + manu
   expect(preAnswerRes.status()).toBe(200);
   const preAnswerJson = (await preAnswerRes.json()).data;
   expect(preAnswerJson.quizMode).toBe('BATCH_MCQ_V1');
-  expect(preAnswerJson.questionTarget).toBeGreaterThanOrEqual(5);
-  expect(preAnswerJson.questionTarget).toBeLessThanOrEqual(10);
+  expect(preAnswerJson.questionTarget).toBe(3);
   expect(preAnswerJson.quizItems).toBeUndefined();
   expect(preAnswerJson.currentAnswer).toBeUndefined();
   expect(preAnswerJson.explanation).toBeUndefined();

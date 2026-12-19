@@ -23,6 +23,7 @@ import type {
   RoadmapCatalogSnapshot,
 } from '@lms/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { ClarificationCard, type QuestionReply } from './clarification-card';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
@@ -385,6 +386,7 @@ export interface AgentChatTimelineProps {
   onOpenStudySession?: (sessionId: string) => void;
   roadmapWorkflowStage?: string;
   autoPreparingTurnId?: string | null;
+  onQuestionReply?: QuestionReply;
   onClarificationReply?: (answer: string) => void;
 }
 
@@ -441,6 +443,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
     onOpenStudySession,
     roadmapWorkflowStage,
     autoPreparingTurnId,
+    onQuestionReply,
     onClarificationReply,
   } = props;
   const [clarifyInputs, setClarifyInputs] = useState<Record<string, string>>({});
@@ -1058,7 +1061,7 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                   />
                 )}
 
-                {safeResult && (
+                {safeResult && !turn.clarification && (
                   <div className="mr-auto w-full min-w-0 rounded-2xl border border-border/70 bg-card/85 p-4 shadow-xs backdrop-blur-md sm:p-5">
                     <div className="mb-3 flex items-center gap-2 border-b border-border/40 pb-2.5">
                       <Agent1Avatar className="size-6" />
@@ -1177,7 +1180,13 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                   </div>
                 )}
 
-                {turn.status === 'COMPLETED' && !turn.actionRef && !decision && !itemEditDecision && !hasSubsequentRoadmapAction
+                {turn.clarification && actorId && onQuestionReply && (
+                  <ClarificationCard key={actorId + ':' + conversation.conversationId + ':' + turn.turnId + ':' + turn.clarification.revision} card={turn.clarification}
+                    goal={conversation.turns.find(item => item.turnId === turn.clarification?.rootTurnId)?.inputText}
+                    conversationId={conversation.conversationId} revision={conversation.revision} actorId={actorId}
+                    disabled={busy || actionPending || activeTurnPending || hasPending} onReply={onQuestionReply} />
+                )}
+                {!turn.clarification && turn.status === 'COMPLETED' && !turn.actionRef && !decision && !itemEditDecision && !hasSubsequentRoadmapAction
                   && (turn.result?.actionDecision?.kind === 'CLARIFY' || (isLatestTurn && roadmapWorkflowStage === 'WAITING_INPUT'))
                   && onClarificationReply && (() => {
                     const draftReply = clarifyInputs[turn.turnId] ?? '';
@@ -1210,18 +1219,6 @@ export function AgentChatTimeline(props: AgentChatTimelineProps) {
                           <div className="flex flex-wrap gap-1.5">
                             <Button type="submit" size="sm" disabled={clarifyDisabled || !draftReply.trim()}>
                               Gửi trả lời
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={clarifyDisabled}
-                              onClick={() => {
-                                setClarifyInputs((prev) => ({ ...prev, [turn.turnId]: '' }));
-                                onClarificationReply('Bạn tự đề xuất hợp lý dựa trên catalog công khai giúp tôi.');
-                              }}
-                            >
-                              Tự đề xuất hợp lý
                             </Button>
                           </div>
                         </form>

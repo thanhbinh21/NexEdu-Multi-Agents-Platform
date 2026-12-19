@@ -6,6 +6,7 @@ import { makeStore } from '@/lib/redux/store';
 import { AgentWorkspace } from './agent-workspace';
 import { AgentWorkspaceDraftStatus } from './agent-workspace-draft-status';
 import { InlineAgentActivityCard } from './inline-agent-activity-card';
+import { UnifiedWorkspaceHistory } from './unified-workspace-projections';
 import { isDeepLinkWorkspaceDraftDetached } from './use-agent-workspace-draft';
 
 vi.mock('next/navigation', () => ({
@@ -15,6 +16,27 @@ vi.mock('next/navigation', () => ({
 }));
 
 describe('Agent unified workspace navigation and draft continuity', () => {
+  it('makes similar conversation titles scannable and keeps the full title accessible', () => {
+    const title = 'Hãy dùng Knowledge Analyst để phân tích và ôn tập HTTP cache';
+    const history = {
+      items: [{
+        kind: 'CONVERSATION', id: 'conversation-a', conversationId: 'conversation-a',
+        title, status: 'ACTIVE', activity: { state: 'IDLE' }, createdAt: '2026-12-19T06:35:00.000Z', activityAt: '2026-12-19T06:35:00.000Z',
+      }],
+      loading: false, error: false, nextCursor: null,
+      refreshLoadedPages: vi.fn(), loadPage: vi.fn(),
+    } as unknown as Parameters<typeof UnifiedWorkspaceHistory>[0]['history'];
+    const markup = renderToStaticMarkup(<UnifiedWorkspaceHistory
+      history={history} conversations={[]} currentConversationId="conversation-a" canDelete={false}
+      onOpen={vi.fn()} onDelete={vi.fn()}
+    />);
+
+    expect(markup).toContain(`aria-label="${title}"`);
+    expect(markup).toContain(`title="${title}"`);
+    expect(markup).toContain('line-clamp-2');
+    expect(markup).toContain('aria-current="page"');
+  });
+
   it('links account settings to the existing Unified AI preferences view', () => {
     const profileSource = readFileSync(new URL('../../../../app/(account)/profile/ProfileSettings.tsx', import.meta.url), 'utf8');
     expect(profileSource).toContain('/ai?view=preferences');

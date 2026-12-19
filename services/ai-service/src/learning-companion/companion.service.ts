@@ -6,6 +6,7 @@ import { buildResearchContext, type ObservedResearchContextCandidate } from '../
 import type { ResearchDelegationService } from '../learning-research/research-delegation.service.js';
 import { isResearchQualityEnabled, type ResearchTaskService } from '../learning-research/research-task.service.js';
 import {
+  companionClarificationViewSchema,
   companionTurnPresentationV1Schema,
   researchDelegationRefV1Schema,
   type DelegationDecisionV1,
@@ -19,7 +20,7 @@ import { z } from 'zod';
 import { parseStoredCompanionPractice, projectCompanionPractice, type CompanionPracticeGenerationResult, type CompanionPracticeResult } from './companion-practice.js';
 import { revealCompanionPracticeRequestSchema, type RevealCompanionPracticeRequest, companionProviderDispositionSchema,
   ownerComposedRoadmapInputV3Schema, type OwnerComposedRoadmapInputV3 } from '@lms/types';
-import type { AgentOwnedRoadmapReadArgsV1, AgentPublicRoadmapReadArgsV1, AgentRoadmapDetailArgsV1, AgentRoadmapEntityRefV1, AgentRoadmapReadSummaryV1, AgentReadObservationV1, AgentReadPageV1, AiBackgroundJob, CompanionReadDecisionInputV1, CompanionReadDecisionV1, CompanionReadViewV1, CompanionReadModelNarrativeV1, CompanionActionDecision, CompanionActionOptions, CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, CompanionKnowledgePassage, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
+import type { AgentOwnedRoadmapReadArgsV1, AgentPublicRoadmapReadArgsV1, AgentRoadmapDetailArgsV1, AgentRoadmapEntityRefV1, AgentRoadmapReadSummaryV1, AgentReadObservationV1, AgentReadPageV1, AiBackgroundJob, CompanionReadDecisionInputV1, CompanionReadDecisionV1, CompanionReadViewV1, CompanionClarificationView, CompanionReadModelNarrativeV1, CompanionActionDecision, CompanionActionOptions, CompanionContextRef, CompanionContextResolution, CompanionContextSnapshot, CompanionKnowledgePassage, ResolvedCompanionContext, RoadmapCatalogSnapshot, OwnerAdmission } from '@lms/types';
 type CompanionProviderDisposition = z.infer<typeof companionProviderDispositionSchema>;
 import { parseWorkingState } from './unified-context.js';
 import type { RemoteCompanionContextResolver } from './remote-companion-context.js';
@@ -135,6 +136,7 @@ import type {
   SelectComposedActionResultV1,
   RecoverCompanionRoadmapActionRequest,
   CreateCompanionTurnRequest,
+  CreateCompanionTextTurnRequest,
   BackupConsentProfile,
 } from '@lms/types';
 import { Prisma } from '../generated/prisma/index.js';
@@ -199,7 +201,7 @@ type CompanionBudgetJournalV3 = Omit<CompanionBudgetJournalV2, 'version' | 'acti
 };
 type CompanionBudgetJournal = CompanionBudgetJournalV1 | CompanionBudgetJournalV2 | CompanionBudgetJournalV3;
 type OperatorUsage = { inputTokens: number; outputTokens: number };
-type CompanionBackupConsentGrant = NonNullable<CreateCompanionTurnRequest['backupConsent']>;
+type CompanionBackupConsentGrant = NonNullable<CreateCompanionTextTurnRequest['backupConsent']>;
 type CompanionReadSearchState = { capability: 'search_public_roadmaps' | 'search_owned_roadmaps'; args: Record<string, unknown>;
   queryFingerprint: string; cursor?: string };
 type CompanionReadDetailState = { capability: 'read_public_roadmap' | 'read_owned_roadmap'; roadmapId: string; args: Record<string, unknown> };
@@ -599,10 +601,11 @@ function matchesCurrentContextHistory(turn: LearningCompanionTurn, refs: Compani
 }
 
 function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; knowledgeBundle: CompanionKnowledgeBundle; truncated: boolean;
-  readView?: CompanionReadViewV1; readState?: CompanionReadStoredState } | undefined {
+  readView?: CompanionReadViewV1; readState?: CompanionReadStoredState; clarification?: CompanionClarificationView } | undefined {
   if (!record(value)) return undefined;
   const answer = companionDraftAnswerSchema.safeParse(value.answer);
   const knowledgeBundle = companionKnowledgeBundleSchema.safeParse(value.knowledgeBundle);
+  const clarification = companionClarificationViewSchema.safeParse(value.clarification);
   const readView = companionReadViewV1Schema.safeParse(value.readView);
   const rawState = record(value.readState) ? value.readState : undefined;
   const observations = rawState ? z.array(agentReadObservationV1Schema).max(8).safeParse(rawState.observations) : undefined;
@@ -646,7 +649,8 @@ function storedAnswerEnvelope(value: unknown): { answer: CompanionDraftAnswer; k
     : undefined;
   return answer.success && knowledgeBundle.success
     ? { answer: answer.data, knowledgeBundle: knowledgeBundle.data, truncated: value.truncated === true,
-      ...(readView.success ? { readView: readView.data } : {}), ...(readState ? { readState } : {}) } : undefined;
+      ...(readView.success ? { readView: readView.data } : {}), ...(readState ? { readState } : {}),
+      ...(clarification.success ? { clarification: clarification.data } : {}) } : undefined;
 }
 
 function parsePublicCompanionCitation(value: unknown): CompanionContextCitation | undefined {
@@ -1549,7 +1553,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private requiresCompanionCapacity(actor: TaskActor, request: CreateCompanionTurnRequest): boolean {
+  private requiresCompanionCapacity(actor: TaskActor, request: CreateCompanionTextTurnRequest): boolean {
     if (request.mode === 'PRACTICE') return false;
     const text = request.text;
     const hasImages = Boolean(request.imageRefs?.length);
@@ -1560,7 +1564,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
-  private backupHoldAdmissionGrant(request: CreateCompanionTurnRequest): CompanionBackupConsentGrant | undefined {
+  private backupHoldAdmissionGrant(request: CreateCompanionTextTurnRequest): CompanionBackupConsentGrant | undefined {
     if (process.env.NEXEDU_INFERENCE_FALLBACK_ENABLED !== 'true' || !request.backupConsent || request.mode === 'PRACTICE'
       || request.imageRefs?.length) return undefined;
     const text = request.text;
@@ -3809,6 +3813,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       ...(inputText ? { inputText: truncateCompanionText(maskOperatorGoal(inputText),
         { maxCodePoints: COMPANION_BOUNDS.textChars, maxBytes: COMPANION_BOUNDS.requestBytes, graphemeAware: true }) } : {}),
       ...(answer ? { result: answer } : {}),
+      ...(storedResult?.clarification ? { clarification: storedResult.clarification } : {}),
       ...(!privateSummaryUnavailable && storedActionDecision ? { actionDecision: storedActionDecision } : {}),
       ...(isPractice ? {mode: 'PRACTICE'} : {}),
       ...(practice ? {practice, answerOrigin: 'SCRIPTED'} : {}),
@@ -4076,7 +4081,19 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
     validRole(actor);
     const parsed = createCompanionTurnRequestSchema.safeParse(input);
     if (!parsed.success || !UUID_PATTERN.test(conversationId)) throw operatorError('INVALID_INPUT', 400);
-    const request = parsed.data;
+    const parsedRequest = parsed.data;
+    if ('clarificationReply' in parsedRequest) {
+      if (!this.unified) throw operatorError('INVALID_INPUT', 400);
+      const conversation = await this.prisma.learningCompanionConversation.findFirst({ where: { id: conversationId, ownerId: actor.userId },
+        select: { engineVersion: true, termsVersion: true, profileVersion: true } });
+      if (!conversation) throw operatorError('NOT_FOUND', 404);
+      if (conversation.engineVersion !== 'UNIFIED_V1') throw operatorError('INVALID_INPUT', 400);
+      await this.assertAccountConsent(actor.userId, conversation.termsVersion, conversation.profileVersion);
+      const accepted = await this.unified.createTurn(actor, conversationId, parsedRequest);
+      this.emitJobEnqueued();
+      return accepted;
+    }
+    const request = parsedRequest;
     if (this.unified) {
       const conversation = await this.prisma.learningCompanionConversation.findFirst({ where: { id: conversationId, ownerId: actor.userId },
         select: { engineVersion: true, termsVersion: true, profileVersion: true } });
@@ -6803,12 +6820,14 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       if (!outcome) throw operatorError('UNAVAILABLE', 503);
       const contextSummary = 'contextSummary' in outcome && Array.isArray(outcome.contextSummary)
         ? outcome.contextSummary as NonNullable<CompanionTurnView['contextSummary']> : undefined;
+      const clarification = 'clarification' in outcome ? companionClarificationViewSchema.safeParse(outcome.clarification) : undefined;
       await this.finish(lease, outcome.status, outcome.reason, outcome.dispatchState, outcome.answer, undefined, outcome.bundle,
         false, undefined, contextSummary,
         'answerPurpose' in outcome && outcome.answerPurpose === 'PERSONAL_ROADMAP_READ'
           ? 'PERSONAL_ROADMAP_READ' : undefined, undefined, undefined,
         'answerOrigin' in outcome && typeof outcome.answerOrigin === 'string' ? outcome.answerOrigin : undefined,
-        undefined, undefined, 'memoryCandidates' in outcome && Array.isArray(outcome.memoryCandidates) ? outcome.memoryCandidates : undefined);
+        undefined, undefined, 'memoryCandidates' in outcome && Array.isArray(outcome.memoryCandidates) ? outcome.memoryCandidates : undefined,
+        clarification?.success ? clarification.data : undefined);
       return;
     }
     if (!this.config.enabled || this.config.mode === 'OFF' || row.conversation.profileVersion !== this.config.profileVersion || row.conversation.termsVersion !== this.config.termsVersion) {
@@ -8347,7 +8366,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
       decision: DelegationDecisionV1;
       packet: ResearchContextPacketV1;
       disclosure: string;
-    }, memoryCandidates?: readonly unknown[]) {
+    }, memoryCandidates?: readonly unknown[], clarification?: CompanionClarificationView) {
     const current = await this.prisma.learningCompanionTurn.findUnique({ where: { id: lease.turnId }, select: { usageJournal: true, result: true } });
     let journal = parseBudgetJournal(current?.usageJournal);
     let projection: Awaited<ReturnType<NonNullable<CompanionAnswerGenerator['getUsageProjection']>>> | undefined;
@@ -8429,6 +8448,22 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
         ? fallbackActiveDispatchState === 'SENT' ? status
           : fallbackActiveDispatchState === 'NOT_SENT' && status === 'FAILED' ? 'FAILED' : 'UNKNOWN'
         : aggregateDispatchState === 'UNKNOWN' && status !== 'UNKNOWN' ? 'UNKNOWN' : status;
+      const clarificationReply = record(input.clarificationReply) ? input.clarificationReply : undefined;
+      if (clarificationReply && typeof clarificationReply.questionTurnId === 'string'
+        && UUID_PATTERN.test(clarificationReply.questionTurnId)) {
+        await tx.$queryRaw`SELECT id FROM learning_companion_turns WHERE id = ${clarificationReply.questionTurnId} FOR UPDATE`;
+        const question = await tx.learningCompanionTurn.findFirst({ where: { id: clarificationReply.questionTurnId,
+          ownerId: turn.ownerId, conversationId: turn.conversationId, status: 'COMPLETED' } });
+        const questionResult = record(question?.result) ? question.result : undefined;
+        const card = companionClarificationViewSchema.safeParse(questionResult?.clarification);
+        if (question && card.success && card.data.status === 'PROCESSING' && card.data.responseTurnId === turn.id
+          && card.data.rootTurnId === clarificationReply.rootTurnId && card.data.questionTurnId === question.id
+          && card.data.revision === clarificationReply.revision && card.data.field === clarificationReply.field) {
+          const nextStatus = actualStatus === 'COMPLETED' ? 'RESOLVED' : actualStatus === 'UNKNOWN' ? 'UNKNOWN' : 'FAILED';
+          await tx.learningCompanionTurn.update({ where: { id: question.id }, data: { revision: { increment: 1 },
+            result: operatorJson({ ...questionResult, clarification: { ...card.data, status: nextStatus, responseTurnId: turn.id } }) } });
+        }
+      }
       let composition = storedComposition(turn.result);
       if (!composition && !this.qualificationBudget && actualStatus === 'COMPLETED'
         && readState?.readView && readState.readView.candidates.length > 0) {
@@ -8523,6 +8558,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             ...(readState?.readView ? { readView: readState.readView } : {}), ...(readState ? { readState } : {}),
             ...(readState?.modelNarrative ? { modelNarrative: readState.modelNarrative } : {}),
             ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}),
+            ...(actualStatus === 'COMPLETED' && clarification ? { clarification } : {}),
             ...(pendingIntent ? { pendingIntent } : {}), ...(composition ? { composition } : {}),
             ...(researchUse?.length ? { researchUse } : {}),
             ...(researchDelegationRef ? { researchDelegationRef } : {}) })
@@ -8535,6 +8571,7 @@ export class CompanionService implements OnModuleInit, OnModuleDestroy {
             ...(readState?.readView ? { readView: readState.readView } : {}), ...(readState ? { readState } : {}),
             ...(readState?.modelNarrative ? { modelNarrative: readState.modelNarrative } : {}),
             ...(contextSummary ? { contextSummary } : {}), ...(answerPurpose ? { answerPurpose } : {}),
+             ...(actualStatus === 'COMPLETED' && clarification ? { clarification } : {}),
             ...(pendingIntent ? { pendingIntent } : {}), ...(composition ? { composition } : {}),
             ...(researchUse?.length ? { researchUse } : {}),
             ...(researchDelegationRef ? { researchDelegationRef } : {}) })

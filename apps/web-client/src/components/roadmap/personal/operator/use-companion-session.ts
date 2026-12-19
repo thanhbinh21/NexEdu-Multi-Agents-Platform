@@ -14,7 +14,7 @@ import type {
   CompanionRoadmapActionAccepted,
   CompanionTurnAccepted,
   CompanionTurnView,
-  CreateCompanionTurnRequest,
+  CreateCompanionTextTurnRequest,
   OperatorCapabilities,
   OperatorTaskView,
   PersonalRoadmapListResult,
@@ -40,6 +40,7 @@ import {
   initCompanionAttachmentResponseSchema,
   selectComposedActionResultV1Schema,
 } from '@lms/types';
+import type { CreateCompanionClarificationReplyRequest } from '@lms/types';
 import { personalApi, newPersonalCommandId } from '../personal-client';
 import {
   canClearClonePreviewMarker,
@@ -278,7 +279,7 @@ export function useCompanionSession(params: {
   const commandLock = useRef(false);
   const creationId = useRef('');
   const creationConsentGrant = useRef<{ scope: CompanionConsentScope; operatorConsent?: { termsVersion: string; profileVersion: string; accepted: true } } | null>(null);
-  const pending = useRef<CreateCompanionTurnRequest | null>(null);
+  const pending = useRef<CreateCompanionTextTurnRequest | null>(null);
   const pendingAction = useRef<{ conversationId: string; body: Record<string, unknown> } | null>(null);
   const pendingRoadmapRecoveryLookup = useRef(false);
   const pendingRoadmapActionEditVersion = useRef<{ requestId: string; version: number } | null>(null);
@@ -1937,6 +1938,33 @@ export function useCompanionSession(params: {
     } finally { commandLock.current = false; }
   }, [activeTurn, api, conversation, refresh]);
 
+  const replyToQuestion = useCallback(async (id: string, command: CreateCompanionClarificationReplyRequest, lookupOnly: boolean) => {
+    if (commandLock.current || currentConversationId.current !== id || !alive.current) return false;
+    commandLock.current = true;
+    setBusy(true);
+    const path = '/conversations/' + id + '/turns';
+    try {
+      const lookup = () => api<CompanionTurnAccepted>(path + '?requestId=' + encodeURIComponent(command.requestId));
+      let result = lookupOnly ? await lookup() : await api<CompanionTurnAccepted>(path, {
+        method: 'POST', body: JSON.stringify(command), signal: AbortSignal.timeout(30_000),
+      });
+      if (!lookupOnly && !result.success && alive.current && currentConversationId.current === id) result = await lookup();
+      if (!alive.current || currentConversationId.current !== id) return false;
+      const accepted = companionTurnAcceptedSchema.safeParse(result.data);
+      const matched = result.success && accepted.success && accepted.data.conversationId === id;
+      if (matched) rememberAcceptedTurn(accepted.data.turnId);
+      await refresh(id, true);
+      if (matched) {
+        setPollEpoch(value => value + 1);
+        void loadHistory();
+      }
+      return mayReplayPendingTurnAfterLookup(result) ? 'not-found' as const : matched;
+    } finally {
+      commandLock.current = false;
+      if (alive.current) setBusy(false);
+    }
+  }, [api, loadHistory, refresh, rememberAcceptedTurn]);
+
   const handlePracticeReveal = useCallback(async (turnId: string, questionId: string, stage: string) => {
     if (commandLock.current || !conversation || !capabilities?.features.practice) return;
     commandLock.current = true; setBusy(true);
@@ -2643,6 +2671,7 @@ export function useCompanionSession(params: {
     composedAppendPlansError,
     loadComposedAppendTargets,
     sendTurn,
+    replyToQuestion,
     stopActiveTurn,
     prepareRoadmapInConversation,
     retryPendingRoadmapAction,

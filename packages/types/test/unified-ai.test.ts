@@ -42,6 +42,80 @@ const command = { ...v1, requestId: id, expectedRevision: 1 };
 const configuredBudget = { maxGenerates: 6, maxCorrectiveRounds: 2, maxChildDepth: 1, maxActiveChildren: 1, deadlineMs: 180_000 };
 
 describe('unified AI versioned contracts', () => {
+  it('accepts exact study counts from 1 through 20 across start, state, and response budgets', () => {
+    const start = { schemaVersion: 2, requestId: id, expectedRevision: 1, goal: 'Study Redis' };
+    expect(contracts.aiStudySessionStartV2Schema.safeParse({ ...start, questionCount: 1 }).success).toBe(true);
+    expect(contracts.aiStudySessionStartV2Schema.safeParse({ ...start, questionCount: 20 }).success).toBe(true);
+    expect(contracts.aiStudySessionStartV2Schema.safeParse({ ...start, questionCount: 0 }).success).toBe(false);
+    expect(contracts.aiStudySessionStartV2Schema.safeParse({ ...start, questionCount: 21 }).success).toBe(false);
+    const agenda = Array.from({ length: 20 }, (_, index) => ({ index: index + 1, topic: `Concept ${index + 1}`, evidenceMode: 'GENERAL' }));
+    const state = { schemaVersion: 2, depth: 'DETAILED', evidenceMode: 'GENERAL', questionTarget: 20,
+      currentQuestionIndex: 20, completedQuestionIds: [], currentQuestionAttemptCount: 0, agenda };
+    expect(contracts.aiStudyStateV2Schema.safeParse(state).success).toBe(true);
+    expect(contracts.aiStudyStateV2Schema.safeParse({ ...state, questionTarget: 21 }).success).toBe(false);
+    expect(contracts.aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 24, maxResponses: 20 }).success).toBe(true);
+  });
+
+  it('carries the original learner study plan through the Analyst child binding', () => {
+    const followUp = { ...binding, followUpChildKind: 'STUDY_COACH', followUpGoal: 'Review Redis',
+      studyPlan: { questionTarget: 8, countSource: 'TEXT' } };
+    expect(contracts.childTaskBindingV1Schema.safeParse(followUp).success).toBe(true);
+    expect(contracts.childTaskBindingV1Schema.safeParse({ ...followUp, studyPlan: { questionTarget: 21, countSource: 'TEXT' } }).success).toBe(false);
+  });
+
+  it('resolves only unambiguous study question counts from the learner request', () => {
+    expect(contracts.resolveStudyCount('3 câu trắc nghiệm, mỗi lần một câu')).toMatchObject({ questionTarget: 3 });
+    expect(contracts.resolveStudyCount('20 questions, one question at a time')).toMatchObject({ questionTarget: 20 });
+    expect(contracts.resolveStudyCount('Cho tôi 5 câu ôn tập Redis')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 5, countSource: 'TEXT',
+    });
+    expect(contracts.resolveStudyCount('Quiz me with twenty questions')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 20, countSource: 'TEXT',
+    });
+    expect(contracts.resolveStudyCount('5 chủ đề, mỗi chủ đề 2 câu')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 10, countSource: 'TEXT',
+    });
+    for (const input of ['Redis 7, ôn 10 phút', 'Python 3', 'Ôn tập `5 câu` trong báo cáo đã trích dẫn']) {
+      const result = contracts.resolveStudyCount(input);
+      expect(result).toMatchObject({ status: 'RESOLVED', countSource: 'DEFAULT' });
+      expect(result).not.toHaveProperty('questionTarget');
+    }
+    expect(contracts.resolveStudyCount('Cho tôi 5 hay 10 câu')).toMatchObject({ status: 'CLARIFY' });
+    expect(contracts.resolveStudyCount('5 câu, thôi đổi thành 8 câu')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 8, countSource: 'TEXT',
+    });
+    expect(contracts.resolveStudyCount('Quiz me with 5 or 8 questions')).toMatchObject({ status: 'CLARIFY', candidates: [5, 8] });
+    expect(contracts.resolveStudyCount('Stop the practice quiz. Give me 5 or 8 questions.'))
+      .toMatchObject({ status: 'CLARIFY', candidates: [5, 8] });
+    expect(contracts.parseStudyCountAnswer('8')).toBe(8);
+    expect(contracts.parseStudyCountAnswer('8 câu')).toBe(8);
+    expect(contracts.parseStudyCountAnswer('Clarification answer for COUNT: 8')).toBeUndefined();
+    expect(contracts.resolveStudyCount('Quiz me with 5 or 8 questions', { questionCount: 8 }))
+      .toMatchObject({ status: 'RESOLVED', questionTarget: 8, countSource: 'FIELD' });
+    expect(contracts.resolveStudyCount('25 câu')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 20, limitNotice: expect.any(String),
+    });
+    expect(contracts.resolveStudyCount('-3 câu')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 1, limitNotice: expect.any(String),
+    });
+    expect(contracts.resolveStudyCount('0 câu')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 1, limitNotice: expect.any(String),
+    });
+    expect(contracts.resolveStudyCount('Ôn nhanh Redis')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 5, depth: 'SIMPLE', countSource: 'DEPTH_PRESET',
+    });
+    expect(contracts.resolveStudyCount('Ôn đầy đủ và chi tiết Redis')).toMatchObject({
+      status: 'RESOLVED', questionTarget: 15, depth: 'DETAILED', countSource: 'DEPTH_PRESET',
+    });
+    expect(contracts.resolveStudyCount('Không muốn làm câu nào nữa')).toMatchObject({ status: 'STOP' });
+    expect(contracts.resolveStudyCount('Redis 7', { preferredDepth: 'DETAILED' })).toMatchObject({
+      status: 'RESOLVED', questionTarget: 15, countSource: 'PREFERENCE',
+    });
+    expect(contracts.resolveStudyCount('5 câu', { questionCount: 8 })).toMatchObject({
+      status: 'RESOLVED', questionTarget: 8, countSource: 'FIELD',
+    });
+  });
+
   it('accepts only bounded source-quoted educational memory candidates on v2 decisions', () => {
     const memoryCandidates = [{ kind: 'SELF_REPORTED_GOAL', topic: 'Backend development', sourceQuote: 'I want to become a backend developer.' }];
     expect(contracts.aiRunDecisionV2Schema.safeParse({
@@ -54,6 +128,25 @@ describe('unified AI versioned contracts', () => {
     expect(contracts.aiRunDecisionV2Schema.safeParse({
       schemaVersion: 2, kind: 'ANSWER', text: 'Understood.', sourceRefIds: [],
       memoryCandidates: [{ kind: 'ABILITY_INFERENCE', topic: 'Backend', sourceQuote: 'I want to become a backend developer.' }],
+    }).success).toBe(false);
+  });
+
+  it('accepts one typed clarification suggestion and persists bounded clarification lineage', () => {
+    const clarification = { schemaVersion: 2, kind: 'CLARIFY', question: 'Bạn muốn ôn chủ đề nào?',
+      field: 'TOPIC', suggestions: ['Redis'] };
+    expect(contracts.aiRunDecisionV2Schema.safeParse(clarification).success).toBe(true);
+    expect(contracts.aiRunDecisionV1Schema.safeParse({ schemaVersion: 1, kind: 'CLARIFY', question: 'Bạn muốn ôn chủ đề nào?' }).success).toBe(true);
+    expect(contracts.aiRunDecisionV2Schema.safeParse({ ...clarification, suggestions: ['Redis', 'Memcached'] }).success).toBe(false);
+    expect(contracts.aiRunDecisionV2Schema.safeParse({ ...clarification, field: 'OWNER_ID' }).success).toBe(false);
+
+    const pendingClarification = { rootTurnId: id, questionTurnId: id, revision: 1, field: 'TOPIC', round: 1,
+      resolvedFields: [], answerTurnIds: [], selectionEpoch: 1, contextHash: hash, options: [], optionsHash: hash,
+      status: 'OPEN', expiresAt };
+    const state = { schemaVersion: 1, workingRevision: 1, selectionEpoch: 1, explicitConstraints: [], orderedObservedRefs: [],
+      sourceTurnIds: [], preferenceRefs: [], pendingClarification };
+    expect(contracts.aiConversationWorkingStateV1Schema.safeParse(state).success).toBe(true);
+    expect(contracts.aiConversationWorkingStateV1Schema.safeParse({ ...state,
+      pendingClarification: { ...pendingClarification, round: 3 },
     }).success).toBe(false);
   });
 
@@ -159,9 +252,9 @@ describe('unified AI versioned contracts', () => {
       { maxActiveChildren: 2 }, { deadlineMs: 600_001 }]) {
       expect(aiUnifiedRunBudgetV1Schema.safeParse({ ...v1, ...configuredBudget, ...patch }).success).toBe(false);
     }
-    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 24, maxResponses: 12 }).success).toBe(true);
-    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 25, maxResponses: 12 }).success).toBe(false);
-    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 24, maxResponses: 13 }).success).toBe(false);
+    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 24, maxResponses: 20 }).success).toBe(true);
+    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 25, maxResponses: 20 }).success).toBe(false);
+    expect(aiStudySessionBudgetV1Schema.safeParse({ ...v1, maxGenerates: 24, maxResponses: 21 }).success).toBe(false);
   });
 
   it('allows a bounded decision and rejects model-authored tool or actor authority', () => {

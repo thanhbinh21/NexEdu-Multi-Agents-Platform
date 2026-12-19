@@ -5,6 +5,7 @@ import {
   projectLearnerPreferenceConstraints, projectLearnerPreferenceRefs, projectPersistedWorkingTurns, projectSelectedPublicItemIds, publicRoadmapSnapshotFingerprint,
   projectLearnerMemory, selectPersonalizationScope,
   resolveOrdinalReference,
+  buildClarificationGoal, canAskClarification,
 } from '../../src/learning-companion/unified-context.js';
 
 const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(12, '0')}`;
@@ -88,6 +89,27 @@ describe('Unified authorized context assembly', () => {
     expect(state.entries.map(entry => entry.turnId)).toEqual([]);
     expect(state.currentGoal).toContain('20 phút');
     expect(JSON.stringify(state)).not.toContain('30 minutes');
+  });
+});
+
+describe('Clarification continuation', () => {
+  it('keeps the original goal and every answer in the effective goal', () => {
+    const goal = buildClarificationGoal('Ôn 5 câu dựa vào báo cáo đã chọn', [
+      { field: 'SOURCE', answer: 'Báo cáo Redis' },
+      { field: 'GOAL_DETAILS', answer: 'Tập trung vào sorted sets' },
+    ]);
+    expect(goal).toContain('Ôn 5 câu dựa vào báo cáo đã chọn');
+    expect(goal).toContain('Clarification answer for SOURCE: Báo cáo Redis');
+    expect(goal).toContain('Clarification answer for GOAL_DETAILS: Tập trung vào sorted sets');
+  });
+
+  it('allows at most two different clarification fields for one root', () => {
+    const first = { round: 1, resolvedFields: ['TOPIC'] } as any;
+    const second = { round: 2, resolvedFields: ['TOPIC', 'SOURCE'] } as any;
+    expect(canAskClarification('TOPIC')).toBe(true);
+    expect(canAskClarification('SOURCE', first)).toBe(true);
+    expect(canAskClarification('TOPIC', first)).toBe(false);
+    expect(canAskClarification('GOAL_DETAILS', second)).toBe(false);
   });
 });
 

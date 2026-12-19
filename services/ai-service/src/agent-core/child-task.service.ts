@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
-  aiUnifiedCancelV1Schema, aiUnifiedTaskRefV1Schema, childTaskBindingV1Schema,
+  resolveStudyCount, type AiStudyPlanV1, aiUnifiedCancelV1Schema, aiUnifiedTaskRefV1Schema, childTaskBindingV1Schema,
   type AiBackgroundJobV4, type AiContextPacketV1, type AiRequestView, type AiRunDecisionV1, type AiRunDecisionV2,
 } from '@lms/types';
 import type { AiAgentJobOutbox, AiChildTask, AiUnifiedArtifact, AiUnifiedRun, Prisma } from '../generated/prisma/index.js';
@@ -34,7 +34,8 @@ type StudyHandoffClaim = StudyHandoffContext['handoffClaim'];
 export class ChildTaskService {
   constructor(private readonly runtime: UnifiedCompanionService) {}
 
-  async delegate(actor: TaskActor, run: AiUnifiedRun, decision: Extract<AiRunDecisionV1 | AiRunDecisionV2, { kind: 'DELEGATE' }>, packet: AiContextPacketV1) {
+  async delegate(actor: TaskActor, run: AiUnifiedRun, decision: Extract<AiRunDecisionV1 | AiRunDecisionV2, { kind: 'DELEGATE' }>, packet: AiContextPacketV1,
+    studyPlanOverride?: AiStudyPlanV1) {
     if (decision.childKind !== 'KNOWLEDGE_ANALYST' || run.purpose !== 'MAIN' || run.sessionId
       || !packet.allowedCapabilities.includes('KNOWLEDGE_ANALYST')) throw operatorError('FORBIDDEN', 403);
     await this.runtime.assertPacketCurrent(actor, packet, readSignal());
@@ -70,9 +71,12 @@ export class ChildTaskService {
         : undefined;
       const analysisBrief = decision.schemaVersion === 2 ? decision.analysisBrief : undefined;
       const optionLabels = decision.schemaVersion === 2 ? decision.optionLabels : undefined;
+      const count = studyPlanOverride ? { status: 'RESOLVED' as const, ...studyPlanOverride } : resolveStudyCount(packet.goal);
       const requestedFollowUp = decision.schemaVersion === 2 && decision.followUpChildKind === 'STUDY_COACH'
         && parent.reservedGenerates + parent.usedGenerates + 2 <= parent.maxGenerates
-        ? { followUpChildKind: 'STUDY_COACH' as const, followUpGoal: decision.followUpGoal ?? decision.goal }
+        ? { followUpChildKind: 'STUDY_COACH' as const, followUpGoal: decision.followUpGoal ?? decision.goal,
+            ...(count.status === 'RESOLVED' ? { studyPlan: { countSource: count.countSource,
+              questionTarget: count.questionTarget, depth: count.depth, limitNotice: count.limitNotice } } : {}) }
         : undefined;
       hasFollowUp = Boolean(requestedFollowUp);
       const intent = analysisIntent(parent, packet, randomUUID(), routeSet, criterionAssessment, {
@@ -483,6 +487,7 @@ export class ChildTaskService {
       packet: AiContextPacketV1;
       artifact: { id: string; title: string; summary: string; body: string };
       followUpGoal: string;
+      studyPlan?: AiStudyPlanV1;
       fromTaskId: string;
       claim: StudyHandoffClaim;
       capacityPolicy: ReturnType<typeof loadAuthorityCapacityPolicy>;
@@ -564,7 +569,7 @@ export class ChildTaskService {
         const claim = await this.claimHandoff(tx, job, row, child.parentEpoch);
         if (!claim) return;
         handoffPending = { actor: asActor(child), parentRun: child.parentRun, packet, artifact,
-          followUpGoal, fromTaskId: child.id, claim, capacityPolicy: loadAuthorityCapacityPolicy(authority) };
+          followUpGoal, studyPlan: currentBinding.data.studyPlan, fromTaskId: child.id, claim, capacityPolicy: loadAuthorityCapacityPolicy(authority) };
         return;
       }
 
@@ -582,7 +587,7 @@ export class ChildTaskService {
         } else if (disposition === 'JOINED' && shouldHandoff && createdArtifact && packet && followUpGoal) {
           const claim = await this.claimHandoff(tx, job, row, child.parentEpoch);
           if (claim) handoffPending = { actor: asActor(child), parentRun: child.parentRun, packet, artifact: createdArtifact,
-            followUpGoal, fromTaskId: child.id, claim, capacityPolicy: loadAuthorityCapacityPolicy(authority) };
+            followUpGoal, studyPlan: currentBinding.data.studyPlan, fromTaskId: child.id, claim, capacityPolicy: loadAuthorityCapacityPolicy(authority) };
         }
       } else if (wantsHandoff) {
         await this.endParent(tx, child, 'STALE');
@@ -642,7 +647,7 @@ export class ChildTaskService {
         }, pending.packet, {
           isBackgroundHandoff: true, fromTaskId: pending.fromTaskId, artifactId: pending.artifact.id,
           title: pending.artifact.title, summary: pending.artifact.summary, body: pending.artifact.body,
-          handoffClaim: pending.claim,
+          handoffClaim: pending.claim, studyPlan: pending.studyPlan,
         }, signal);
         await this.finishHandoff(job, pending.claim, pending.parentRun);
       } catch (error) {

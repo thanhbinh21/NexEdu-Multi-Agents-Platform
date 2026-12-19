@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { createCompanionTurnRequestSchema, type CreateCompanionTurnRequest } from '@lms/types';
+import { createCompanionTextTurnRequestSchema, type CreateCompanionTextTurnRequest } from '@lms/types';
 
-export type PendingImageTurn = CreateCompanionTurnRequest & {
+export type PendingImageTurn = CreateCompanionTextTurnRequest & {
   imageRefs: [{ attachmentId: string }];
   imageConsent: { termsVersion: string; profileVersion: string; accepted: true };
 };
@@ -13,7 +13,7 @@ export type CompanionSessionHint = {
 };
 
 const uuid = z.string().uuid();
-const pendingImageTurnSchema = createCompanionTurnRequestSchema.refine(value => !!value.imageRefs && !!value.imageConsent);
+const pendingImageTurnSchema = createCompanionTextTurnRequestSchema.refine(value => !!value.imageRefs && !!value.imageConsent);
 
 export function readCompanionSessionHint(raw: string | null): CompanionSessionHint | null {
   if (!raw) return null;

@@ -151,6 +151,7 @@ export interface ConfirmDialogProps {
   confirmDisabled?: boolean;
   loadingLabel?: string;
   loading?: boolean;
+  cancelAutoFocus?: boolean;
   variant?: 'danger' | 'default';
   workspaceTheme?: 'light' | 'dark';
   confirmationReason?: {
@@ -175,6 +176,7 @@ export function ConfirmDialog({
   confirmDisabled = false,
   loadingLabel = 'Đang xử lý...',
   loading = false,
+  cancelAutoFocus = false,
   variant = 'default',
   workspaceTheme,
   confirmationReason,
@@ -182,6 +184,7 @@ export function ConfirmDialog({
   const id = React.useId();
   const [pending, setPending] = React.useState(false);
   const pendingRef = React.useRef(false);
+  const cancelButtonRef = React.useRef<HTMLButtonElement>(null);
   const [confirmationError, setConfirmationError] = React.useState<string | null>(null);
   const busy = loading || pending;
   const reasonMinLength = confirmationReason?.minLength ?? 5;
@@ -200,6 +203,7 @@ export function ConfirmDialog({
       onOpenChange={(open) => { if (!open) cancel(); }}
       aria-labelledby={id + "-title"}
       aria-describedby={id + "-description"}
+      focusTrapOptions={cancelAutoFocus ? { initialFocus: () => cancelButtonRef.current ?? undefined } : undefined}
       workspaceTheme={workspaceTheme}
     >
       <DialogContent onClose={busy ? undefined : cancel} className="max-h-[calc(100dvh-2rem)] max-w-md overflow-y-auto">
@@ -241,7 +245,7 @@ export function ConfirmDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={cancel} disabled={busy} className="rounded-xl">
+          <Button ref={cancelButtonRef} autoFocus={cancelAutoFocus} variant="outline" onClick={cancel} disabled={busy} className="rounded-xl">
             {cancelLabel}
           </Button>
           <Button

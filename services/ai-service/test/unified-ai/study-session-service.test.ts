@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import { aiBackgroundJobSchema } from '@lms/types';
-import { StudySessionService } from '../../src/learning-companion/study-session.service.js';
+import { StudySessionService, splitGoalConcepts } from '../../src/learning-companion/study-session.service.js';
 import { AiCapabilityError } from '../../src/capabilities/ai-capability.service.js';
 vi.mock('../../src/learning-companion/course-roadmap.source.js', () => ({
   getPublicRoadmapCatalog: vi.fn(async () => ({ dataset: { items: [], roadmaps: [] } })),
@@ -108,18 +108,24 @@ describe('Study session command journal', () => {
       ledger:{reserveInferenceIn:async () => ({id:randomUUID()})},
       invoke:vi.fn(async (...args:any[]) => {
         coachSpecification=args[4];
+        const batchInput = JSON.parse(args[4].messages[1].content);
+        const questions = Array.from({ length: batchInput.questionCount }, (_, idx) => ({
+          agendaIndex: idx + 1,
+          prompt: `Câu ${idx + 1}: ${batchInput.agenda[idx]?.topic ?? 'LEFT JOIN'}`,
+          choices: ['A. Giữ bản ghi bảng trái', 'B. Chỉ giữ bản ghi khớp', 'C. Xóa bảng phải', 'D. Tạo khóa chính'],
+          correctIndex: 0,
+          explanation: 'LEFT JOIN giữ toàn bộ hàng bảng trái.',
+          focusConcept: batchInput.agenda[idx]?.topic ?? `LEFT JOIN ${idx + 1}`,
+          difficulty: idx % 2 ? 'APPLICATION' : 'BASIC',
+          questionType: idx % 2 ? 'SCENARIO' : 'RECALL',
+          sourceRefIds: batchInput.agenda[idx]?.sourceRefIds ?? [],
+        }));
         return {
           status:'SETTLED',
           result:{
             schemaVersion:1,
-            questions: Array.from({ length: 7 }, (_, idx) => ({
-              prompt: `Câu ${idx + 1}: LEFT JOIN hoạt động thế nào?`,
-              choices: ['A. Giữ bản ghi bảng trái', 'B. Chỉ giữ bản ghi khớp', 'C. Xóa bảng phải', 'D. Tạo khóa chính'],
-              correctIndex: 0,
-              explanation: 'LEFT JOIN giữ toàn bộ hàng bảng trái.',
-              focusConcept: `LEFT JOIN ${idx + 1}`,
-            })),
-            sourceRefIds:[refId],
+            questions,
+            sourceRefIds:[...new Set(questions.flatMap(question => question.sourceRefIds))],
             limitations:[],
           },
         };
@@ -139,13 +145,13 @@ describe('Study session command journal', () => {
       expect(storedSession.goal).toContain(priorAnalysis.title);
       expect(storedSession.goal).toContain(learnerGoal);
       expect(JSON.parse(coachSpecification.messages[1].content)).toMatchObject({
-        goal: storedSession.goal, questionCount: 7, analysisContext: { keyFindings: priorAnalysis.body },
+        goal: expect.stringContaining('ZADD'), questionCount: 10, analysisContext: { keyFindings: priorAnalysis.body },
       });
       return;
     }
     expect(storedSession.goal).toBe(learnerGoal);
     expect(storedSession.goalHash).toBe(serviceBodyHash(learnerGoal));
-    expect(JSON.stringify(coachSpecification.messages)).toContain(learnerGoal);
+    expect(JSON.parse(coachSpecification.messages[1].content).goal).toBe('LEFT JOIN');
     expect(JSON.stringify(coachSpecification.messages)).not.toContain('keeps unmatched left-side rows');
   });
 
@@ -459,7 +465,7 @@ describe('Study session command journal', () => {
       evidenceMode: 'GENERAL',
       questionTarget: 5,
     });
-    expect(storedSession.maxResponses).toBe(6);
+    expect(storedSession.maxResponses).toBe(5);
     expect(storedSession.maxGenerates).toBe(8);
 
     // Worker settles START batch generation (1st and only mandatory provider call)
@@ -470,38 +476,58 @@ describe('Study session command journal', () => {
         questions: [
           {
             prompt: 'Câu 1: LEFT JOIN là gì?',
+            agendaIndex: 1,
             choices: ['A. Giữ toàn bộ hàng bảng trái', 'B. Chỉ lấy phần giao', 'C. Sắp xếp dữ liệu', 'D. Xóa dữ liệu trùng'],
             correctIndex: 0,
             explanation: 'LEFT JOIN giữ mọi hàng của bảng bên trái và điền NULL nếu bảng phải không khớp.',
             focusConcept: 'SQL LEFT JOIN',
+            difficulty: 'BASIC',
+            questionType: 'RECALL',
+            sourceRefIds: [],
           },
           {
             prompt: 'Câu 2: B-Tree Index tối ưu gì?',
+            agendaIndex: 2,
             choices: ['A. Truy vấn phạm vi & sắp xếp', 'B. Lưu file nhị phân', 'C. Mã hóa mật khẩu', 'D. Thay thế primary key'],
             correctIndex: 0,
             explanation: 'B-Tree duy trì thứ tự khóa nên tối ưu truy vấn phạm vi.',
             focusConcept: 'B-Tree Index',
+            difficulty: 'APPLICATION',
+            questionType: 'SCENARIO',
+            sourceRefIds: [],
           },
           {
             prompt: 'Câu 3: INNER JOIN trả về gì?',
+            agendaIndex: 3,
             choices: ['A. Chỉ các hàng khớp ở cả hai bảng', 'B. Toàn bộ bảng phải', 'C. Tích Descartes luôn đúng', 'D. Chỉ hàng NULL'],
             correctIndex: 0,
             explanation: 'INNER JOIN chỉ giữ các cặp hàng thỏa điều kiện nối.',
             focusConcept: 'INNER JOIN',
+            difficulty: 'BASIC',
+            questionType: 'RECALL',
+            sourceRefIds: [],
           },
           {
             prompt: 'Câu 4: Khi nào tránh thêm quá nhiều index?',
+            agendaIndex: 4,
             choices: ['A. Khi bảng ghi nhiều vì chậm INSERT/UPDATE', 'B. Khi bảng chỉ đọc', 'C. Khi muốn tăng tốc SELECT', 'D. Không bao giờ'],
             correctIndex: 0,
             explanation: 'Mỗi index phải được cập nhật khi ghi dữ liệu.',
             focusConcept: 'Chi phí ghi của Index',
+            difficulty: 'BASIC',
+            questionType: 'DISTINCTION',
+            sourceRefIds: [],
           },
           {
             prompt: 'Câu 5: Composite Index ưu tiên cột nào trước?',
+            agendaIndex: 5,
             choices: ['A. Cột dẫn đầu (leftmost prefix)', 'B. Cột cuối cùng', 'C. Cột nullable nhất', 'D. Không theo thứ tự'],
             correctIndex: 0,
             explanation: 'B-Tree composite index tận dụng tốt nhất quy tắc leftmost prefix.',
             focusConcept: 'Composite Index',
+            difficulty: 'BASIC',
+            questionType: 'RECALL',
+            sourceRefIds: [],
           },
         ],
         sourceRefIds: [],
@@ -808,21 +834,28 @@ describe('Study session command journal', () => {
       ledger: { reserveInferenceIn: async () => ({ id: randomUUID() }) },
       grounding: { retrieveCompanionKnowledgeWithDiagnostics: vi.fn(async () => ({ bundle: { query: learnerGoal, passages: [], relatedResources: [], retrievalReason: 'NO_MATCH' } })) },
       contexts: { resolveCompanionContexts: vi.fn(async () => ({ contexts: [], rejected: [] })) },
-      invoke: vi.fn(async () => ({
-        status: 'SETTLED',
-        result: {
-          schemaVersion: 1,
-          questions: Array.from({ length: 7 }, (_, idx) => ({
-            prompt: `Câu ${idx + 1}: Spaced repetition khác gì so với học nhồi nhét?`,
-            choices: ['A. Phân bổ lặp lại cách quãng', 'B. Học liên tục 10 tiếng', 'C. Bỏ qua kiểm tra lại', 'D. Ghi nhớ một lần'],
-            correctIndex: 0,
-            explanation: 'Lặp lại ngắt quãng củng cố trí nhớ dài hạn.',
-            focusConcept: `Spaced repetition ${idx + 1}`,
-          })),
-          sourceRefIds: [],
-          limitations: ['Kiến thức nền tảng chung'],
-        },
-      })),
+      invoke: vi.fn(async (_actor: unknown, _run: unknown, _packet: unknown, _step: unknown, specification: any) => {
+        const batchInput = JSON.parse(specification.messages[1].content);
+        return {
+          status: 'SETTLED',
+          result: {
+            schemaVersion: 1,
+            questions: batchInput.agenda.map((agenda: any, idx: number) => ({
+              agendaIndex: agenda.index,
+              prompt: `Câu ${idx + 1}: ${agenda.topic} khác gì với lựa chọn gần nhất?`,
+              choices: ['A. Phân bổ lặp lại cách quãng', 'B. Học liên tục 10 tiếng', 'C. Bỏ qua kiểm tra lại', 'D. Ghi nhớ một lần'],
+              correctIndex: 0,
+              explanation: 'Lặp lại ngắt quãng củng cố trí nhớ dài hạn.',
+              focusConcept: agenda.topic,
+              difficulty: idx % 2 ? 'APPLICATION' : 'BASIC',
+              questionType: idx % 2 ? 'SCENARIO' : 'RECALL',
+              sourceRefIds: agenda.sourceRefIds ?? [],
+            })),
+            sourceRefIds: [],
+            limitations: ['Kiến thức nền tảng chung'],
+          },
+        };
+      }),
     };
 
     const result = await new StudySessionService(runtime as any).delegateFromMain(
@@ -840,7 +873,7 @@ describe('Study session command journal', () => {
       evidenceMode: 'GENERAL',
       quizMode: 'BATCH_MCQ_V1',
       currentQuestionIndex: 1,
-      questionTarget: 7,
+      questionTarget: 10,
     });
   });
 
@@ -1000,13 +1033,6 @@ describe('Study session command journal', () => {
       omissions: [],
       dataClass: 'GENERAL',
     };
-    const rawQuestions = Array.from({ length: 5 }, (_, idx) => ({
-      prompt: `Câu ${idx + 1} về B-Tree?`,
-      choices: ['A. Đúng', 'B. Sai 1', 'C. Sai 2', 'D. Sai 3'],
-      correctIndex: 0,
-      explanation: 'Giải thích ngắn.',
-      focusConcept: `Khái niệm ${idx + 1}`,
-    }));
     const handoffJob = {
       schemaVersion: 4 as const, jobId: handoffJobId, kind: 'JOIN_CHILD' as const, targetId: fromTaskId,
       targetRevision: 2, deliveryRevision: 1, writerGeneration: 1, workflowEpoch: 1,
@@ -1017,6 +1043,7 @@ describe('Study session command journal', () => {
       claimToken: 'current-claim', lockedUntil: new Date(Date.now() + 180_000), boundWriterGeneration: 1, job: handoffJob,
     };
     let invokedDeadlineMs = 0;
+    let storedStudySession: any;
     const tx: any = {
       $queryRaw: vi.fn(async () => []),
       $executeRaw: vi.fn(async () => 0),
@@ -1037,7 +1064,7 @@ describe('Study session command journal', () => {
         updateMany: vi.fn(async () => ({ count: 1 })),
       },
       aiStudySession: {
-        create: vi.fn(async ({ data }: any) => ({ id: sessionId, revision: 1, stage: 'QUESTION', usedGenerates: 0, reservedGenerates: 0, ...data })),
+        create: vi.fn(async ({ data }: any) => (storedStudySession = { id: sessionId, revision: 1, stage: 'QUESTION', usedGenerates: 0, reservedGenerates: 0, ...data })),
         updateMany: vi.fn(async () => ({ count: 1 })),
       },
       aiRunStepReservation: { findUnique: vi.fn(async () => null) },
@@ -1047,9 +1074,16 @@ describe('Study session command journal', () => {
       assertPacketCurrent: vi.fn(async () => packet),
       routeConsentFor: vi.fn(async () => ({})),
       ledger: { reserveInferenceIn: vi.fn(async () => ({ id: randomUUID() })) },
-      invoke: vi.fn(async (_actor: unknown, runArg: any) => {
+      invoke: vi.fn(async (_actor: unknown, runArg: any, _packet: unknown, _step: unknown, specification: any) => {
         invokedDeadlineMs = runArg.deadlineAt.getTime();
-        return { status: 'SETTLED', result: { schemaVersion: 1, questions: rawQuestions, sourceRefIds: [], limitations: [] } };
+        const batchInput = JSON.parse(specification.messages[1].content);
+        return { status: 'SETTLED', result: { schemaVersion: 1,
+          questions: batchInput.agenda.map((agenda: any, idx: number) => ({
+            agendaIndex: agenda.index, prompt: `Question ${idx + 1}: ${agenda.topic}`,
+            choices: ['A. Đúng', 'B. Sai 1', 'C. Sai 2', 'D. Sai 3'], correctIndex: 0,
+            explanation: 'Giải thích ngắn.', focusConcept: agenda.topic, difficulty: 'BASIC',
+            questionType: 'RECALL', sourceRefIds: agenda.sourceRefIds ?? [],
+          })), sourceRefIds: [], limitations: [] } };
       }),
     };
     const service = new StudySessionService({
@@ -1058,6 +1092,7 @@ describe('Study session command journal', () => {
     });
     const handoffContext = {
       isBackgroundHandoff: true as const, fromTaskId, artifactId: randomUUID(), title: 'B-Tree', summary: 'Summary', body: 'Body',
+      studyPlan: { questionTarget: 3, countSource: 'TEXT' as const },
       handoffClaim: { jobId: handoffJobId, deliveryRevision: 1, targetRevision: 2, workflowEpoch: 1, parentEpoch: 7,
         writerGeneration: 1, claimToken: 'stale-claim' },
     };
@@ -1092,8 +1127,10 @@ describe('Study session command journal', () => {
     expect(out.sessionId).toBe(sessionId);
     expect(getPublicRoadmapCatalog).toHaveBeenCalledTimes(catalogReads);
     const request = JSON.parse(runtime.invoke.mock.calls[0][4].messages[1].content);
-    expect(request.analysisContext).toMatchObject({ title: 'B-Tree', keyFindings: 'Body' });
+    expect(request).toMatchObject({ questionCount: 3, analysisContext: { title: 'B-Tree', keyFindings: 'Body' } });
     expect(request.sources).toEqual([]);
+    expect(storedStudySession.maxResponses).toBe(3);
+    expect(storedStudySession.studyState.questionTarget).toBe(3);
     expect(invokedDeadlineMs).toBeGreaterThan(Date.now());
   });
 
@@ -1145,5 +1182,72 @@ describe('Study session command journal', () => {
     expect(userPayload.analysisContext.keyFindings.length).toBeGreaterThan(2_500);
     expect(userPayload.analysisContext.keyFindings.length).toBeLessThanOrEqual(6_000);
     expect(userPayload.analysisContext.keyFindings).not.toContain(refId);
+  });
+
+  it('coachBatchMessages preserves every requested target through 20 without clamping', () => {
+    const packet = buildAiContextPacket({
+      runId: randomUUID(), conversationId: c, ownerId: actor.userId, turnId: randomUUID(), purpose: 'STUDY',
+      goal: 'Redis TTL', policyVersion: 'unified-ai-v1', termsVersion: conversation.termsVersion,
+      profileVersion: conversation.profileVersion, consentRevision: conversation.revision,
+      createdAt: new Date().toISOString(), expiresAt: conversation.payloadExpiresAt.toISOString(),
+      passages: [], allowedCapabilities: ['STUDY_COACH'],
+    });
+    for (const questionTarget of [1, 3, 5, 8, 10, 15, 20]) {
+      const messages = coachBatchMessages(packet, {
+        ...session,
+        sessionVersion: 2,
+        goal: 'Ôn Redis TTL',
+        studyState: {
+          schemaVersion: 2,
+          depth: 'STANDARD',
+          evidenceMode: 'GENERAL',
+          questionTarget,
+          currentQuestionIndex: 0,
+          completedQuestionIds: [],
+          currentQuestionAttemptCount: 0,
+          agenda: Array.from({ length: questionTarget }, (_, index) => ({
+            index: index + 1, topic: `Redis concept ${index + 1}`, evidenceMode: 'GENERAL',
+          })),
+        },
+      } as any);
+      const userPayload = JSON.parse(messages[1]!.content);
+      expect(userPayload.questionCount).toBe(questionTarget);
+      expect(messages[0]?.content).toContain(`exactly ${questionTarget} distinct`);
+    }
+  });
+
+  it('keeps tutoring instructions out of the quiz agenda and provider goal', () => {
+    const cases = [
+      ['Ôn tập Redis với Study Coach, 20 câu trắc nghiệm, mỗi lần một câu.', 'Redis'],
+      ['Quiz me on Redis using Study Coach, 20 questions, one question at a time.', 'Redis'],
+      ['Give me 15 multiple choice questions about Redis cache eviction, ask one question per turn.', 'Redis cache eviction'],
+      ['Redis 7, ôn 10 phút.', 'Redis 7'],
+    ] as const;
+    for (const [goal, expectedTopic] of cases) {
+      const agenda = splitGoalConcepts(goal, 20, []);
+      expect(new Set(agenda)).toEqual(new Set([expectedTopic]));
+
+      const packet = buildAiContextPacket({
+        runId: randomUUID(), conversationId: c, ownerId: actor.userId, turnId: randomUUID(), purpose: 'STUDY',
+        goal, policyVersion: 'unified-ai-v1', termsVersion: conversation.termsVersion,
+        profileVersion: conversation.profileVersion, consentRevision: conversation.revision,
+        createdAt: new Date().toISOString(), expiresAt: conversation.payloadExpiresAt.toISOString(),
+        passages: [], allowedCapabilities: ['STUDY_COACH'],
+      });
+      const messages = coachBatchMessages(packet, {
+        ...session,
+        sessionVersion: 2,
+        goal,
+        studyState: {
+          schemaVersion: 2, depth: 'STANDARD', evidenceMode: 'GENERAL', questionTarget: 20,
+          currentQuestionIndex: 0, completedQuestionIds: [], currentQuestionAttemptCount: 0,
+          agenda: agenda.map((topic, index) => ({ index: index + 1, topic, evidenceMode: 'GENERAL' })),
+        },
+      } as any);
+      const { goal: providerGoal, responseLanguage } = JSON.parse(messages[1]!.content);
+      expect(responseLanguage).toBe(/^(Quiz|Give)/u.test(goal) ? 'English' : 'Vietnamese');
+      expect(providerGoal).not.toMatch(/Study Coach|20 câu|20 questions|mỗi lần|one question|pace/iu);
+      expect(messages[0]!.content).toContain('The agenda topics define the ONLY subject of the quiz');
+    }
   });
 });

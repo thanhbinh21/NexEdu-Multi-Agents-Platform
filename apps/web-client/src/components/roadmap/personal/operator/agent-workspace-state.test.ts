@@ -30,6 +30,11 @@ import {
   projectWorkspaceProjectionState,
   commitWorkspaceProjectionState,
   mergeWorkspaceProjectionItems,
+  formatWorkspaceHistoryTimestamp,
+  parseStudyQuestionCountInput,
+  personalizedStudyReviewGoal,
+  selectActiveStudySessions,
+  selectWorkspaceTaskItems,
   type WorkspaceProjectionState,
 } from './agent-workspace-state';
 
@@ -56,6 +61,45 @@ describe('agent-workspace-state', () => {
     expect(clampWorkspaceSplitRatio(0, 1000)).toBeCloseTo(320 / 988);
     expect(clampWorkspaceSplitRatio(0.5, 1000)).toBe(0.5);
     expect(clampWorkspaceSplitRatio(1, 1000)).toBeCloseTo(1 - 360 / 988);
+  });
+
+  it('does not turn an untouched study count into a request override and validates explicit counts', () => {
+    expect(parseStudyQuestionCountInput('')).toEqual({});
+    expect(parseStudyQuestionCountInput('  ')).toEqual({});
+    expect(parseStudyQuestionCountInput('8')).toEqual({ questionCount: 8 });
+    for (const value of ['0', '21', '2.5', 'not a number', '999999999999999999999']) {
+      expect(parseStudyQuestionCountInput(value)).toEqual({ error: 'Số câu phải là số nguyên từ 1 đến 20.' });
+    }
+  });
+
+  it('builds an explicit personalized review request only from concepts with wrong answers', () => {
+    expect(personalizedStudyReviewGoal([
+      { focusConcept: 'HTTP cache', wrongCount: 1 },
+      { focusConcept: 'HTTP cache', wrongCount: 2 },
+      { focusConcept: 'Redis', wrongCount: 0 },
+    ])).toBe('Ôn tiếp phần mình từng sai về HTTP cache');
+    expect(personalizedStudyReviewGoal([{ focusConcept: 'HTTP cache', wrongCount: 0 }])).toBeNull();
+  });
+
+  it('shows the time only for activity on the current Vietnam calendar day', () => {
+    const now = new Date('2026-12-19T07:00:00.000Z');
+    expect(formatWorkspaceHistoryTimestamp('2026-12-19T06:35:00.000Z', now)).toContain('13:35');
+    expect(formatWorkspaceHistoryTimestamp('2026-12-18T16:00:00.000Z', now)).not.toContain('23:00');
+  });
+
+  it('separates unique active study sessions from the history list', () => {
+    const sessions = [
+      { kind: 'STUDY_SESSION', id: 'active', status: 'ACTIVE' },
+      { kind: 'STUDY_SESSION', id: 'active', status: 'ACTIVE' },
+      { kind: 'STUDY_SESSION', id: 'completed', status: 'COMPLETED' },
+      { kind: 'ARTIFACT', id: 'artifact', status: 'AVAILABLE' },
+    ];
+    expect(selectActiveStudySessions(sessions)).toEqual([sessions[0]]);
+    expect(selectWorkspaceTaskItems([
+      { kind: 'STUDY_SESSION', id: 'active', sessionId: 'active' },
+      { kind: 'STUDY_COACH', id: 'coach', sessionId: 'active' },
+      { kind: 'KNOWLEDGE_ANALYST', id: 'analyst' },
+    ], new Set(['active']))).toEqual([{ kind: 'KNOWLEDGE_ANALYST', id: 'analyst' }]);
   });
 
   it('uses a bounded low-frequency idle refresh and short active or error refresh', () => {

@@ -1,7 +1,7 @@
 import { ForbiddenException, Inject, Injectable, Optional, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import { deriveAgentTaskId, serviceBodyHash } from '@lms/nestjs-common';
 import { cancelOperatorTaskInputSchema, confirmOperatorTaskInputSchema, createCompanionConversationRequestSchema,
-  createCompanionTurnRequestSchema, companionContextRefSchema, startOperatorTaskInputSchema,
+  createCompanionTextTurnRequestSchema, companionContextRefSchema, startOperatorTaskInputSchema,
   saveAgentWorkspaceDraftInputSchema, deleteAgentWorkspaceDraftInputSchema, type CompanionContextRef } from '@lms/types';
 import { z } from 'zod';
 
@@ -15,7 +15,7 @@ const policySchema = z.object({
   draftCancelRequestId: z.string().uuid().optional(),
   operatorMessages: z.array(z.object({ requestId: z.string().uuid(), text: z.string().trim().min(1).max(4000) }).strict()).max(1).optional(),
   companion: z.object({ createRequestId: z.string().uuid(), turnRequestIds: z.array(z.string().uuid()).min(1),
-    turnInputs: z.array(createCompanionTurnRequestSchema).min(1).max(2).optional(),
+    turnInputs: z.array(createCompanionTextTurnRequestSchema).min(1).max(2).optional(),
     contextRefs: z.array(companionContextRefSchema).max(6).optional() }).strict().optional(),
   operatorReplies: z.array(z.object({ requestId: z.string().uuid(), answer: z.string().trim().min(1).max(4000) }).strict()).max(3).optional(),
   operatorAdmission: startOperatorTaskInputSchema.refine(input => input.kind === 'GOAL_TO_SKILLS').optional(),
@@ -42,7 +42,7 @@ const qualificationManifestSchema = z.object({
     operator: z.string().uuid(),
   }).strict(),
   admissions: z.object({ operator: startOperatorTaskInputSchema.optional(), conversation: createCompanionConversationRequestSchema.optional(),
-    companion: z.tuple([createCompanionTurnRequestSchema, createCompanionTurnRequestSchema]).optional() }).strict().optional(),
+    companion: z.tuple([createCompanionTextTurnRequestSchema, createCompanionTextTurnRequestSchema]).optional() }).strict().optional(),
   resources: z.object({ taskId: z.string().uuid().optional() }).passthrough().optional(),
 }).passthrough();
 export const AGENT_QUALIFICATION_POLICY = Symbol('AGENT_QUALIFICATION_POLICY');
@@ -291,7 +291,7 @@ export class AgentQualificationGuard implements CanActivate {
         && this.policy.companion.turnRequestIds.includes(query.requestId);
     }
     if (method === 'POST' && turnAdmission) {
-      const parsed = createCompanionTurnRequestSchema.safeParse(body);
+      const parsed = createCompanionTextTurnRequestSchema.safeParse(body);
       const expected = this.policy.companion.turnInputs?.find(input => input.requestId === body?.requestId);
       return actorId === this.policy.actorId && Boolean(this.companionBindings?.hasConversation(actorId, turnAdmission[1]!))
         && Boolean(parsed.success && (this.policy.companion.turnInputs
