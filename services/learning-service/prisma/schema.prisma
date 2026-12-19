@@ -462,6 +462,7 @@ model Certificate {
   creatorPathEnrollmentManifest CreatorPathEnrollmentManifest? @relation(fields: [creatorPathEnrollmentManifestId], references: [id], onDelete: Restrict)
 
   @@unique([userId, creatorPathId, creatorPathRevision])
+  // Prisma 6 cannot model the partial active-per-path uniqueness enforced by the forward migration.
   @@index([userId, issuedAt(sort: Desc)])
   @@index([courseId])
   @@index([certificateNumber])

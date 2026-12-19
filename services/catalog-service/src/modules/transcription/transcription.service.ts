@@ -227,6 +227,10 @@ export class TranscriptionService {
         const selections = { ...((current.transcriptSelections || {}) as Record<string, string>), [row.language]: row.id };
         await tx.lesson.update({ where: { id: lessonId }, data: { transcriptSelections: selections } });
       } else {
+        if (input.decision === 'APPROVED') {
+          const selections = { ...((current.transcriptSelections || {}) as Record<string, string>), [row.language]: row.id };
+          await tx.lesson.update({ where: { id: lessonId }, data: { transcriptSelections: selections } });
+        }
         await tx.lessonTranscript.update({ where: { id: row.id }, data: { reviewStatus: input.decision, reviewedBy: actor.userId, reviewedAt: new Date() } });
       }
       await tx.course.update({ where: { id: courseId }, data: { draftRevision: locked.nextRevision, draftEditorIds: locked.editorIds } });

@@ -258,6 +258,7 @@ export class CourseManagementService {
         ? validated.authoringDraft?.creatorContentDocument as CreatorContentDocument | undefined
         : undefined;
       if (creatorContentDocument) {
+        delete nextAuthoringDraft.creatorContentPartial;
         nextAuthoringDraft.creatorContentDocument = await syncCreatorContentPrimaryLesson(tx, courseId, creatorContentDocument);
       }
       const { price: requestedPrice, ...nonPriceChanges } = validatedChanges;

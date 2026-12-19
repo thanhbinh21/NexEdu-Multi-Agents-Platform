@@ -238,6 +238,9 @@ export function buildPublishedSnapshot(course: LegacyCourse, input: PublishCours
     const authoringDraft = course.authoringDraft && typeof course.authoringDraft === 'object' && !Array.isArray(course.authoringDraft)
       ? course.authoringDraft as Record<string, unknown>
       : null;
+    if (authoringDraft?.creatorContentPartial) {
+      throw new UnprocessableEntityException('Hoàn tất thông tin và nội dung bài học trước khi xuất bản.');
+    }
     const contentFormat = authoringDraft?.creatorContentFormat;
     const lessons = course.chapters.flatMap((chapter) => chapter.lessons);
     if (input.completionMode !== 'CONTENT_ONLY') {

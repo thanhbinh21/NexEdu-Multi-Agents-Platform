@@ -32,6 +32,26 @@ import { CreatorSkillImportError, planCreatorContentImport, planCreatorSkillImpo
 import { CourseQueryService } from './application/course-query.service.js';
 import { CourseManagementService, syncCreatorContentPrimaryLesson } from './application/course-management.service.js';
 
+const draftFile = z.object({ mediaAssetId: z.string().uuid(), filename: z.string().max(200) }).strict();
+const partialContentSchema = z.object({
+  values: z.object({
+    title: z.string().max(150), description: z.string().max(4000),
+    level: z.enum(['BEGINNER', 'INTERMEDIATE', 'ADVANCED']), language: z.string().max(20),
+    format: z.enum(['VIDEO', 'ARTICLE']), articleSource: z.enum(['TEXT', 'PDF']),
+    body: z.string().max(100000), pdf: draftFile.extend({ kind: z.literal('PDF').optional() }).nullable(),
+    videoKind: z.enum(['MEDIA', 'YOUTUBE']), mediaAssetId: z.union([z.literal(''), z.string().uuid()]),
+    youtubeUrl: z.string().max(2048),
+    attachments: z.array(draftFile.extend({ title: z.string().max(200) })).max(10),
+  }).strict(),
+  practices: z.array(z.object({
+    key: z.string().max(160), title: z.string().max(200), prompt: z.string().max(10000),
+    successCriteria: z.array(z.string().max(12011)).max(12),
+    starterMaterials: z.array(z.object({ title: z.string().max(200), mediaAssetId: z.string().uuid() }).strict()).max(5),
+    hint: z.string().max(10000).optional(), solution: z.string().max(20000).optional(),
+    order: z.number().int().min(0).max(49),
+  }).strict()).max(50),
+}).strict();
+
 const draftSaveSchema = z.object({
   commandId: z.string().uuid('Invalid commandId'),
   expectedRevision: z.number().int().min(0).optional(),
@@ -52,7 +72,12 @@ const draftSaveSchema = z.object({
     isFree: z.boolean().optional(),
   }).optional(),
 }).strict().superRefine((value, context) => {
+  const partial = value.authoringDraft?.creatorContentPartial;
   const document = value.authoringDraft?.creatorContentDocument;
+  if (partial !== undefined && (value.expectedRevision === undefined || document !== undefined
+    || !partialContentSchema.safeParse(partial).success)) {
+    context.addIssue({ code: 'custom', path: ['authoringDraft', 'creatorContentPartial'], message: 'Invalid Content draft' });
+  }
   if (document === undefined) return;
   const parsed = CreatorContentDocumentSchema.safeParse(document);
   if (parsed.success) return;
@@ -1407,6 +1432,22 @@ export class CourseController {
       if (blocked) return blocked;
 
       const validated = draftSaveSchema.parse(req.body);
+      const partial = validated.authoringDraft?.creatorContentPartial;
+      const values = partial === undefined ? null : partialContentSchema.parse(partial).values;
+      const full = validated.authoringDraft?.creatorContentDocument;
+      const lesson = full === undefined ? null : parseCreatorContentDocument(full).lesson;
+      const videoId = lesson?.format === 'VIDEO' && lesson.source.kind === 'MEDIA' ? lesson.source.mediaAssetId
+        : values?.format === 'VIDEO' && values.videoKind === 'MEDIA' ? values.mediaAssetId : null;
+      if (videoId) {
+        const asset = (await fetchInternalMediaReadiness([videoId], traceId)).get(videoId);
+        if (!asset || asset.type !== 'VIDEO' || asset.courseId !== courseId || asset.uploaderId !== instructorId
+          || !asset.lessonId || !['UPLOADED', 'PROCESSED'].includes(asset.status)
+          || !await this.prisma.lesson.findFirst({ where: {
+            id: asset.lessonId, draftRemovedAt: null, chapter: { courseId, draftRemovedAt: null },
+          }, select: { id: true } })) {
+          throw new BadRequestException('Video không thuộc bài học hoặc chưa sẵn sàng.');
+        }
+      }
       const commandContext = {
         actorId: instructorId,
         commandId: validated.commandId,
@@ -1442,13 +1483,26 @@ export class CourseController {
             ...prevAuthoringDraft,
             ...(validated.authoringDraft ?? {}),
           };
+          if (values) {
+            if (locked.course.creatorResourceKind !== 'CONTENT' || nextAuthoringDraft.creatorContentFormat !== values.format) {
+              throw new BadRequestException('Invalid Content draft');
+            }
+            delete nextAuthoringDraft.creatorContentDocument;
+            if (values.format === 'VIDEO' && values.videoKind === 'MEDIA' && values.mediaAssetId) {
+              await syncCreatorContentPrimaryLesson(tx, courseId, {
+                title: values.title, description: values.description, attachments: [], practice: [],
+                lesson: { stableLessonKey: '', title: validated.metadata?.title ?? locked.course.title,
+                  format: 'VIDEO', source: { kind: 'MEDIA', mediaAssetId: values.mediaAssetId } },
+              });
+            }
+          }
           const requestedContentDocument = validated.authoringDraft?.creatorContentDocument;
           if (locked.course.creatorResourceKind === 'CONTENT' && requestedContentDocument !== undefined) {
             const contentDocument = parseCreatorContentDocument(requestedContentDocument);
             if (nextAuthoringDraft.creatorContentFormat !== contentDocument.lesson.format) {
               throw new BadRequestException('Creator Content lesson format must match its selected format.');
             }
-            nextAuthoringDraft.creatorContentDocument = contentDocument;
+            delete nextAuthoringDraft.creatorContentPartial;
             nextAuthoringDraft.creatorContentDocument = await syncCreatorContentPrimaryLesson(tx, courseId, contentDocument);
           }
 
@@ -1481,6 +1535,7 @@ export class CourseController {
           }
 
           if (validated.primaryLessonPatch) {
+            if (locked.course.creatorResourceKind === 'CONTENT') throw new BadRequestException('Invalid Content patch');
             const patch = validated.primaryLessonPatch;
             const primaryLessonKey = (nextAuthoringDraft.creatorContent as Record<string, any> | undefined)?.primaryLessonKey;
             const lessonId = primaryLessonKey && typeof primaryLessonKey === 'string' && primaryLessonKey.startsWith('lesson:')
@@ -1488,7 +1543,7 @@ export class CourseController {
               : null;
             if (lessonId) {
               await tx.lesson.update({
-                where: { id: lessonId },
+                where: { id: lessonId, chapter: { courseId } },
                 data: {
                   ...(patch.title !== undefined ? { title: patch.title } : {}),
                   ...(patch.videoUrl !== undefined ? { videoUrl: patch.videoUrl } : {}),

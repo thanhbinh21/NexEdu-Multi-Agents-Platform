@@ -42,10 +42,13 @@ describe('path completion after a shared Content assessment', () => {
         findFirst: async ({ where }: any) => paths.find(path => path.pathId === where.pathId),
       },
       certificate: {
+        findFirst: async ({ where }: any) => [...certificates.values()].find(certificate =>
+          certificate.userId === where.userId && certificate.creatorPathId === where.creatorPathId && certificate.status === where.status),
         findUnique: async ({ where }: any) => certificates.get(where.userId_creatorPathId_creatorPathRevision.creatorPathId),
         create: vi.fn(async ({ data }) => {
-          certificates.set(data.creatorPathId, data);
-          return { ...data, issuedAt: new Date() };
+          const certificate = { ...data, status: 'ISSUED', issuedAt: new Date() };
+          certificates.set(data.creatorPathId, certificate);
+          return certificate;
         }),
         update: vi.fn(),
       },

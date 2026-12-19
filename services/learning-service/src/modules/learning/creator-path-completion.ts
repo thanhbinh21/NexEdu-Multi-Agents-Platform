@@ -100,8 +100,14 @@ export class CreatorPathCompletion {
       creatorPathId: state.registration.pathId,
       creatorPathRevision: state.registration.pathRevision,
     };
-    const existing = await this.prisma.certificate.findUnique({ where: { userId_creatorPathId_creatorPathRevision: uniquePathRevision } });
+    const findIssuedCertificate = () => this.prisma.certificate.findFirst({
+      where: { userId, creatorPathId: state.registration.pathId, certificateType: 'CREATOR_PATH', status: 'ISSUED' },
+      orderBy: [{ issuedAt: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const existing = await findIssuedCertificate();
     if (existing) return existing;
+    const existingRevision = await this.prisma.certificate.findUnique({ where: { userId_creatorPathId_creatorPathRevision: uniquePathRevision } });
+    if (existingRevision) return existingRevision;
     const hasCompletionEvidence = state.contentOrder.length > 0
       && state.completedContentIds.length === state.contentOrder.length
       && state.completionEvidence.length === state.contentOrder.length;
@@ -188,7 +194,10 @@ export class CreatorPathCompletion {
       });
     } catch (error) {
       if (isRecord(error) && error.code === 'P2002') {
-        return this.prisma.certificate.findUnique({ where: { userId_creatorPathId_creatorPathRevision: uniquePathRevision } });
+        const winner = await findIssuedCertificate();
+        if (winner) return winner;
+        const sameRevision = await this.prisma.certificate.findUnique({ where: { userId_creatorPathId_creatorPathRevision: uniquePathRevision } });
+        if (sameRevision) return sameRevision;
       }
       throw error;
     }

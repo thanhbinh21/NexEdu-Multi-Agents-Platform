@@ -21,7 +21,7 @@ import type {
   CreatorPathThumbnailImage,
   CreatorPathThumbnailInput,
 } from '@lms/types';
-import { parseCreatorContentDocument } from '@lms/types';
+import { CreatorContentDocumentSchema, parseCreatorContentDocument } from '@lms/types';
 import { readRuntimeSystemConfig } from '@lms/nestjs-common';
 import { logger } from '@lms/logger';
 import { Prisma } from '../../../generated/prisma/index.js';
@@ -191,6 +191,41 @@ type CourseVisualRow = {
   chapters?: Array<{ lessons?: Array<{ mediaAssetId?: string | null; videoUrl?: string | null; sourceType?: string | null }> }>;
 };
 
+export function creatorContentPartialMissingFields(partial: unknown): string[] {
+  const record = partial && typeof partial === 'object' && !Array.isArray(partial) ? partial as Record<string, unknown> : {};
+  const values = record.values && typeof record.values === 'object' && !Array.isArray(record.values)
+    ? record.values as Record<string, unknown>
+    : {};
+  const format = values.format;
+  const source = format === 'VIDEO'
+    ? values.videoKind === 'MEDIA'
+      ? { kind: 'MEDIA', mediaAssetId: values.mediaAssetId }
+      : { kind: 'YOUTUBE', url: values.youtubeUrl }
+    : format === 'ARTICLE'
+      ? values.articleSource === 'PDF'
+        ? { kind: 'PDF', ...(values.pdf && typeof values.pdf === 'object' ? values.pdf as Record<string, unknown> : {}) }
+        : { kind: 'TEXT', body: values.body }
+      : {};
+  const parsed = CreatorContentDocumentSchema.safeParse({
+    title: values.title,
+    description: values.description,
+    lesson: { stableLessonKey: 'lesson:partial-content', title: values.title, format, source },
+    attachments: Array.isArray(values.attachments) ? values.attachments : [],
+    practice: Array.isArray(record.practices) ? record.practices.map((item, order) => ({ ...(item as Record<string, unknown>), order })) : [],
+  });
+  if (parsed.success) return ['draft'];
+  const fields = new Set<string>();
+  for (const issue of parsed.error.issues) {
+    const field = issue.path[0];
+    if (field === 'title') fields.add('title');
+    else if (field === 'description') fields.add('description');
+    else if (field === 'lesson') fields.add('mainContent');
+    else if (field === 'attachments') fields.add('attachments');
+    else if (field === 'practice') fields.add('practices');
+  }
+  return fields.size ? [...fields] : ['draft'];
+}
+
 function extractContentVisualSource(content: CourseVisualRow): {
   contentFormat: 'VIDEO' | 'ARTICLE' | null;
   mediaAssetId: string | null;
@@ -321,6 +356,9 @@ export class CreatorLearningPathService {
     }
     const contentEntries = entries.filter((entry) => entry.kind === 'CONTENT');
     if (contentEntries.length) {
+      if (new Set(contentEntries.map((entry) => entry.contentId)).size !== contentEntries.length) {
+        throw new BadRequestException('CONTENT_REFERENCE_DUPLICATE: Mỗi Content chỉ được thêm một lần vào lộ trình.');
+      }
       const contentIds = [...new Set(contentEntries.map((entry) => entry.contentId))];
       const contents = await this.prisma.course.findMany({
         where: {
@@ -355,6 +393,15 @@ export class CreatorLearningPathService {
     });
     if (contents.length !== ids.length || contents.some(content => content.instructorId !== actor.id)) {
       throw new BadRequestException('Content không còn trong thư viện riêng của bạn. Hãy chọn lại.');
+    }
+    const incomplete = contents.find((content) => {
+      const draft = content.authoringDraft as Record<string, unknown> | null;
+      return draft?.creatorContentPartial !== undefined && draft.creatorContentPartial !== null;
+    });
+    if (incomplete) {
+      const draft = incomplete.authoringDraft as Record<string, unknown>;
+      const fields = creatorContentPartialMissingFields(draft.creatorContentPartial);
+      throw new BadRequestException(`CREATOR_CONTENT_PARTIAL:${incomplete.id}:${fields.join(',')}`);
     }
     const versions = new CourseVersionService(this.prisma);
     for (const content of contents) {

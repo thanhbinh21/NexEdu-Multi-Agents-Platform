@@ -17,7 +17,7 @@ vi.mock('../../src/modules/course/application/course-version.service.js', () => 
   CourseVersionService: class { preflight = versions.preflight; publish = versions.publish; },
 }));
 
-import { CreatorLearningPathService } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
+import { CreatorLearningPathService, creatorContentPartialMissingFields } from '../../src/modules/creator-path/application/creator-learning-path.service.js';
 
 const actor = { id: 'creator-current', role: 'CREATOR', traceId: 'trace-1' };
 const emptyDocument = {
@@ -74,6 +74,8 @@ describe('Creator learning path owner API service', () => {
     auth.checkCreatorMutationEligibility.mockReset().mockResolvedValue({ allowed: true });
     auth.fetchInternalUsersBatch.mockReset().mockResolvedValue({});
     auth.fetchPublicCreators.mockReset().mockResolvedValue({ available: true, creatorIds: [] });
+    versions.preflight.mockReset().mockResolvedValue({ sourceFingerprint: 'ready', draftRevision: 0 });
+    versions.publish.mockReset().mockResolvedValue({ id: 'published-content-version' });
   });
 
   it('creates using the authenticated Creator identity and replays the same create command without duplication', async () => {
@@ -105,6 +107,25 @@ describe('Creator learning path owner API service', () => {
     expect(prisma.course.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ creatorDeletedAt: null, id: { in: ['deleted-content'] } }),
     }));
+  });
+
+  it('reports the required Content fields missing from a partial draft', () => {
+    expect(creatorContentPartialMissingFields({ values: {
+      title: 'Hi', description: 'short', format: 'ARTICLE', articleSource: 'TEXT', body: '', attachments: [],
+    }, practices: [] })).toEqual(['title', 'description', 'mainContent']);
+  });
+
+  it('rejects duplicate Content references when validating a Path composition', async () => {
+    const { service, prisma } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    prisma.course.findMany.mockResolvedValue([{ id: contentId }]);
+
+    await expect((service as any).validateReferences(actor.id, {
+      stages: [{ entries: [
+        { kind: 'CONTENT', contentId },
+        { kind: 'CONTENT', contentId },
+      ] }],
+    })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('CONTENT_REFERENCE_DUPLICATE') });
   });
 
   it('keeps another Creator from reading a private draft', async () => {
@@ -373,6 +394,37 @@ describe('Creator learning path owner API service', () => {
     expect(versions.publish).toHaveBeenCalledWith(contentId, expect.objectContaining({
       expectedSourceFingerprint: 'updated-content-source', expectedDraftRevision: 7,
     }));
+  });
+
+  it('blocks republishing a published Path while referenced Content has a partial edit draft', async () => {
+    const { service, prisma, tx, path } = setup();
+    const contentId = '11111111-1111-4111-8111-111111111111';
+    const document = {
+      schemaVersion: 2 as const, pricingModel: 'PATH_FIXED' as const, priceVnd: 0, learningMode: 'FREE' as const,
+      title: 'Lộ trình đã xuất bản', description: '', goal: '', targetAudience: '', prerequisites: [], estimatedHours: null,
+      stages: [{ id: 'stage-content', title: 'Nền tảng', entries: [{ id: 'entry-content', kind: 'CONTENT' as const, contentId, context: 'Bắt đầu.' }] }],
+    };
+    const current = { ...path, status: 'PUBLISHED', publicRevision: 3, draftRevision: 4, draftDocument: document };
+    const canonical = (value: unknown): string => {
+      if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+      if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+      return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`;
+    };
+    const fingerprint = crypto.createHash('sha256').update(canonical(document)).digest('hex');
+    tx.creatorLearningPath.findFirst.mockResolvedValue(current);
+    prisma.course.findMany
+      .mockResolvedValueOnce([{ id: contentId }])
+      .mockResolvedValueOnce([{
+        id: contentId, title: 'HTTP an toàn', instructorId: actor.id, status: 'PUBLISHED',
+        authoringDraft: { creatorContentPartial: { values: { title: 'HTTP', description: 'Bản nháp mới', format: 'ARTICLE', articleSource: 'TEXT', body: '' }, practices: [] } },
+        chapters: [],
+      }]);
+
+    await expect(service.publish(actor, path.id, {
+      commandId: '66666666-6666-4666-8666-666666666666', expectedRevision: 4, expectedFingerprint: fingerprint,
+    })).rejects.toMatchObject({ status: 400, message: expect.stringContaining(`CREATOR_CONTENT_PARTIAL:${contentId}:mainContent`) });
+    expect(tx.creatorLearningPathPublication.create).not.toHaveBeenCalled();
+    expect(versions.publish).not.toHaveBeenCalled();
   });
 
   it('publishes the stable lesson key needed to resume owned Content from a Path', async () => {

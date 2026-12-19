@@ -95,7 +95,8 @@ describe('schema-only release artifact', () => {
     expect(declared.has('ai-service/20261216000100_ai_account_consent')).toBe(true);
     expect(declared.has('ai-service/20261216000200_ai_account_consent_runtime_grant')).toBe(true);
     expect(declared.has('ai-service/20261219000100_study_session_count_20')).toBe(true);
-    expect(declared.size).toBe(36);
+    expect(declared.has('learning-service/20261219010000_unique_active_creator_path_certificates')).toBe(true);
+    expect(declared.size).toBe(37);
     const verified = new Set([...packageJson.scripts['schema:release:verify'].matchAll(/--allow-forward=([^ ]+)/g)].map((match: RegExpMatchArray) => match[1]));
     expect(verified).toEqual(declared);
     expect([...declared].filter(name => name.startsWith('ai-service/20261211')).sort()).toEqual([

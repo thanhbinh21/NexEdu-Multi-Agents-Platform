@@ -1,3 +1,4 @@
+import { PrismaService } from '../../src/infrastructure/database/prisma.service.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/infrastructure/clients/auth-client.js', () => ({
@@ -233,6 +234,76 @@ describe('Course Authoring Workflow & Concurrency (WP02)', () => {
       expect(state.body).toMatchObject({ success: false, code: 400 });
       expect(prisma.$queryRaw).not.toHaveBeenCalled();
       expect(prisma.course.update).not.toHaveBeenCalled();
+    });
+
+    it('stores incomplete Content privately, replays an acknowledged save and rejects a stale command', async () => {
+      const partial = { values: {
+        title: 'A', description: '', language: 'vi', level: 'BEGINNER', format: 'VIDEO',
+        articleSource: 'TEXT', body: '', pdf: null, videoKind: 'MEDIA', mediaAssetId: '', youtubeUrl: '', attachments: [],
+      }, practices: [] };
+      const body = { commandId: crypto.randomUUID(), expectedRevision: 2,
+        metadata: { title: 'Unfinished draft' },
+        authoringDraft: { creatorContentFormat: 'VIDEO', creatorContentPartial: partial },
+      };
+      const row = { id: 'course-1', title: 'Live', price: '0', level: 'BEGINNER', status: 'PUBLISHED',
+        creator_resource_kind: 'CONTENT', instructor_id: 'creator-1', draft_revision: 2, draft_editor_ids: [],
+        authoring_draft: { creatorContentDocument: { title: 'Old' } } };
+      prisma.$queryRaw.mockResolvedValue([row]);
+      prisma.course.update.mockResolvedValue({ title: 'Live', price: '0', draftPrice: null });
+      const submit = async (commandId: string) => {
+        const { response, state } = responseRecorder();
+        await courseController.saveInstructorCourseDraft({
+          headers: {}, params: { id: row.id }, user: { userId: row.instructor_id, userRole: 'creator' },
+          body: { ...body, commandId },
+        } as any, response);
+        return state;
+      };
+      expect((await submit(body.commandId)).status).toBe(200);
+      const write = prisma.course.update.mock.calls[0][0].data;
+      expect(write).not.toHaveProperty('title');
+      expect(write.authoringDraft.creatorContentPartial).toEqual(partial);
+      expect(write.authoringDraft).not.toHaveProperty('creatorContentDocument');
+      row.draft_revision++;
+      prisma.creatorWorkflowCommand.findUnique.mockResolvedValueOnce(prisma.creatorWorkflowCommand.create.mock.calls[0][0].data);
+      expect((await submit(body.commandId)).body.data.replayed).toBe(true);
+      expect((await submit(crypto.randomUUID())).status).toBe(409);
+      expect(prisma.course.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('serializes slow/repeated Content writes on PostgreSQL and preserves the winning revision', async () => {
+      const db = new PrismaService();
+      const controller = new CourseController(db, {} as never);
+      const id = crypto.randomUUID(), userId = crypto.randomUUID();
+      const submit = async (title: string, expectedRevision: number, commandId = crypto.randomUUID(), actor = userId) => {
+        const { response, state } = responseRecorder();
+        await controller.saveInstructorCourseDraft({
+          headers: {}, params: { id }, user: { userId: actor, userRole: 'creator' },
+          body: { commandId, expectedRevision, authoringDraft: { creatorContentFormat: 'ARTICLE',
+            creatorContentPartial: { practices: [], values: {
+              title, description: '', language: 'vi', level: 'BEGINNER', format: 'ARTICLE',
+              articleSource: 'TEXT', body: '', pdf: null, videoKind: 'MEDIA', mediaAssetId: '', youtubeUrl: '', attachments: [],
+            } },
+          } },
+        } as any, response);
+        return state;
+      };
+      try {
+        await db.course.create({ data: { id, instructorId: userId, title: 'Autosave fixture', slug: id, creatorResourceKind: 'CONTENT' } });
+        expect((await submit('X', 0, crypto.randomUUID(), crypto.randomUUID())).status).toBe(403);
+        const first = crypto.randomUUID();
+        const replies = await Promise.all([submit('A', 0, first), submit('A', 0, first)]);
+        expect(replies.map(r => r.body.data.replayed).sort()).toEqual([false, true]);
+        expect((await submit('AB', 1)).status).toBe(200);
+        expect((await submit('old', 0)).status).toBe(409);
+        expect((await submit('A', 0, first)).body.data.replayed).toBe(true);
+        expect(await db.course.findUnique({ where: { id } })).toMatchObject({
+          status: 'DRAFT', draftRevision: 2, authoringDraft: { creatorContentPartial: { values: { title: 'AB' } } },
+        });
+      } finally {
+        await db.creatorWorkflowCommand.deleteMany({ where: { courseId: id, actorId: userId } });
+        await db.course.deleteMany({ where: { id, instructorId: userId } });
+        await db.$disconnect();
+      }
     });
 
     it('executes draft save atomically and returns effective metadata', async () => {

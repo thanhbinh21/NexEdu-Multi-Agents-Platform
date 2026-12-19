@@ -18,7 +18,8 @@ describe('Creator Path grant bounded version reads', () => {
   it('recovers a completed path on the next manifest request without rewriting a prior certificate', async () => {
     const pathId = '10000000-0000-4000-8000-000000000001';
     const findUnique = vi.fn().mockResolvedValue({ status: 'REVOKED' });
-    const controller = new LearningController({ certificate: { findUnique } } as never, {} as never);
+    const findFirst = vi.fn().mockResolvedValue(null);
+    const controller = new LearningController({ certificate: { findFirst, findUnique } } as never, {} as never);
     vi.spyOn(controller as any, 'creatorPathLearningState').mockResolvedValue({
       registration: { pathId, pathRevision: 2 }, learningMode: 'FREE',
       contentOrder: ['owned'], completedContentIds: ['owned'], unlockedContentIds: ['owned'], entitledContentIds: ['owned'],
