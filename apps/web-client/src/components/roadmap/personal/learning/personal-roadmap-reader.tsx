@@ -10,7 +10,8 @@ import { Badge } from '@/components/ui/badge';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
 import { Button } from '@/components/ui/button';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
-import { RoadmapItemContent } from '@/components/roadmap/reader/roadmap-item-content';
+import { ReaderContents } from '@/components/roadmap/reader/reader-contents';
+import { RoadmapItemContent, readerSections } from '@/components/roadmap/reader/roadmap-item-content';
 import { getTechTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
 import { PersonalProgressControls } from './personal-progress-controls';
 import { personalApi, newPersonalCommandId } from '../personal-client';
@@ -198,13 +199,12 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
         ? 'Khuyến nghị'
         : 'Tùy chọn';
   const placementNumber = currentIndex >= 0 ? currentIndex + 1 : 1;
-  const hasExamples = itemView.kind === 'CANONICAL' && Boolean(itemView.view.item.content?.examples?.length);
 
   return (
-    <PublicPageShell mainClassName="mx-auto max-w-7xl py-4 md:py-8">
-      <div className="grid gap-8 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-start">
-        <aside className="space-y-4 lg:sticky lg:top-24" aria-label="Điều hướng chủ đề">
-          <div className="glass-panel space-y-4 rounded-2xl border-white/75 p-4 shadow-xs">
+    <PublicPageShell className="bg-none! bg-muted/30" mainClassName="mx-auto max-w-[1536px] py-4 md:py-6">
+      <div className="grid gap-8 lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start">
+        <aside className="space-y-4 lg:top-24 lg:[@media(min-height:700px)]:sticky has-[details[open]]:static!" aria-label="Điều hướng chủ đề">
+          <div className="space-y-4 rounded-xl border border-border bg-card p-4">
             <Link
               prefetch={false}
               href={`/my-roadmaps/${planId}`}
@@ -219,7 +219,8 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                 <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                   Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
                 </p>
-                <ul className="max-h-56 space-y-1 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                <details><summary className="cursor-pointer py-2 text-sm font-medium text-primary">Các bài cùng giai đoạn</summary>
+                <ul className="space-y-1">
                   {sameGroupPlacements.map((p) => {
                     const isCurrent = p.id === placementId;
                     return (
@@ -228,7 +229,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                           prefetch={false}
                           href={personalItemHref(planId, p.id)}
                           aria-current={isCurrent ? 'page' : undefined}
-                          className={`block truncate rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                          className={`block rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
                             isCurrent
                               ? 'bg-primary/12 font-bold text-primary'
                               : 'text-foreground/80 hover:bg-white/70 hover:text-primary'
@@ -239,21 +240,12 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                       </li>
                     );
                   })}
-                </ul>
+                </ul></details>
               </div>
             )}
 
             {!unsupported && itemView.kind === 'CANONICAL' && (
-              <nav aria-label="Mục lục bài học" className="hidden space-y-1 border-t border-white/50 pt-3 lg:block">
-                <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Trong mục này</p>
-                <a href="#tang-1-cot-loi" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Kiến thức cốt lõi</a>
-                {hasExamples && (
-                  <a href="#vi-du-minh-hoa" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Ví dụ minh họa</a>
-                )}
-                <a href="#tang-2-tai-lieu" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Tài liệu đọc thêm</a>
-                <a href="#tang-3-on-tap" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Câu hỏi ôn tập</a>
-                <a href="#ghi-chu-ca-nhan" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Vị trí đọc &amp; Ghi chú</a>
-              </nav>
+              <ReaderContents sections={readerSections(itemView.view)} />
             )}
 
             {!unsupported && (
@@ -289,7 +281,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
           </div>
         </aside>
 
-        <div className="flex min-w-0 max-w-4xl flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <Link href="/" className="hover:text-primary transition-colors">
@@ -304,7 +296,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                 {plan.title}
               </Link>
               <span aria-hidden="true">/</span>
-              <span className="font-semibold text-foreground truncate max-w-[200px] sm:max-w-md">
+              <span className="font-semibold text-foreground break-words">
                 {title}
               </span>
             </nav>
@@ -318,7 +310,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
             </Link>
           </div>
 
-          <header className={`flex flex-col gap-4 rounded-3xl border ${theme.cardStyles} p-6 shadow-xs backdrop-blur-md md:p-8 relative overflow-hidden`}>
+          <header className="flex flex-col gap-3 border-b border-border pb-5">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${theme.badgeStyles}`}>
                 <DomainIcon className="size-3.5" aria-hidden="true" />
@@ -351,7 +343,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                 {title}
               </h1>
               {summary && (
-                <p className="text-base leading-relaxed text-foreground/85 font-medium">
+                <p className="max-w-[80ch] text-base leading-relaxed text-foreground/85">
                   {summary}
                 </p>
               )}
@@ -378,7 +370,7 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
               onPlanConflict={async () => { await refresh(true); }}
             />
           ) : itemView.kind === 'CANONICAL' ? (
-            <div className="rounded-3xl border border-white/85 bg-white/85 p-5 shadow-xs backdrop-blur-md md:p-9">
+            <div className="rounded-xl border border-border bg-card p-4 md:p-8">
               <RoadmapItemContent
                 view={itemView.view}
                 returnContext={{ planId, placementId }}
@@ -425,12 +417,12 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                 <Link
                   prefetch={false}
                   href={personalItemHref(planId, prev.id)}
-                  className="glass-panel flex items-center gap-3 rounded-2xl border-white/75 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md"
+                  className="border border-border bg-card flex items-center gap-3 rounded-xl p-4 hover:border-primary/50"
                 >
                   <ArrowLeft className="size-4 shrink-0 text-primary" aria-hidden="true" />
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Chủ đề trước</p>
-                    <p className="truncate text-sm font-bold text-foreground">{resolvePlacementTitle(prev)}</p>
+                    <p className="text-sm font-bold text-foreground">{resolvePlacementTitle(prev)}</p>
                   </div>
                 </Link>
               ) : <div />}
@@ -438,11 +430,11 @@ function PersonalRoadmapReaderPage({ planId, placementId }: { planId: string; pl
                 <Link
                   prefetch={false}
                   href={personalItemHref(planId, next.id)}
-                  className="glass-panel flex items-center justify-end gap-3 rounded-2xl border-white/75 p-4 text-right transition-all hover:-translate-y-0.5 hover:shadow-md"
+                  className="border border-border bg-card flex items-center justify-end gap-3 rounded-xl p-4 text-right hover:border-primary/50"
                 >
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Học mục tiếp theo</p>
-                    <p className="truncate text-sm font-bold text-foreground">{resolvePlacementTitle(next)}</p>
+                    <p className="text-sm font-bold text-foreground">{resolvePlacementTitle(next)}</p>
                   </div>
                   <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden="true" />
                 </Link>

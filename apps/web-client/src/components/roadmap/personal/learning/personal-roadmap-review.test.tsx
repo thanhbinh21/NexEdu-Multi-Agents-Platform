@@ -45,10 +45,10 @@ describe('read-only personal review', () => {
     const html = renderToStaticMarkup(<PersonalRoadmapReview view={view} items={[item]} mode="questions" />);
     expect(html).toContain('Canonical prompt');
     expect(html).toContain('Mở đáp án');
-    expect(html).toContain('Canonical answer');
+    expect(html).not.toContain('Canonical answer');
     expect(html).toContain('/my-roadmaps/plan/items/canonical.a');
   });
-  it('offers individual, all, and non-repeating random question modes', () => {
+  it('offers individual, question navigation, and non-repeating random question modes', () => {
     const html = renderToStaticMarkup(<PersonalRoadmapReview view={view} items={[item]} mode="questions" />);
     expect(html).toContain('Từng câu');
     expect(html).toContain('Tất cả');

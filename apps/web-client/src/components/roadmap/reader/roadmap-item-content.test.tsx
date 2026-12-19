@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { RoadmapItemView } from '@lms/types';
-import { RoadmapItemContent, getCoreSources, safeRoadmapSourceUrl } from './roadmap-item-content';
+import { RoadmapItemContent, readerSections, getCoreSources, safeRoadmapSourceUrl } from './roadmap-item-content';
 
 describe('roadmap item provenance', () => {
   it('limits provenance to core Item sources and keeps their links safe', () => {
@@ -24,6 +24,21 @@ describe('roadmap item provenance', () => {
     const html = renderToStaticMarkup(<RoadmapItemContent view={view} />);
     expect(html).toContain('href="https://docs.example/core"');
     expect(html).not.toContain('https://creator.example/resource');
+  });
+
+  it('lists video references and omits sections with no usable resources', () => {
+    const view = {
+      item: { content: { scope: '', outcomes: [], coreIdeas: [], sourceIds: [], inScope: [], outOfScope: [] }, provenance: {} },
+      resources: [{ id: 'demo', sourceId: 'video', title: 'Demo video', access: 'FREE', kind: 'VIDEO' }],
+      resourceMappings: [], sources: [{ id: 'video', url: 'https://example.com/demo' }],
+    } as unknown as RoadmapItemView;
+    const html = renderToStaticMarkup(<RoadmapItemContent view={view} />);
+    expect(html).toContain('href="https://example.com/demo"');
+    expect(html).toContain('Video');
+    expect(readerSections(view).map(section => section.id)).toEqual(['tang-2-tai-lieu', 'ghi-chu-ca-nhan']);
+    const missing = { ...view, sources: [] };
+    expect(readerSections(missing).map(section => section.id)).toEqual(['ghi-chu-ca-nhan']);
+    expect(renderToStaticMarkup(<RoadmapItemContent view={missing} />)).not.toContain('Tài liệu đọc thêm');
   });
 
   it('links concept sources, explains reading references, and keeps review answers collapsed', () => {
@@ -66,13 +81,15 @@ describe('roadmap item provenance', () => {
     const contextIndex = html.indexOf('Context: distinguish a successful response.');
     const solutionIndex = html.indexOf('Mở lời giải');
 
+    expect(html).not.toContain('id="tang-2-tai-lieu"');
+    expect(html).not.toContain('id="tang-3-on-tap"');
     expect(contextIndex).toBeGreaterThan(-1);
     expect(solutionIndex).toBeGreaterThan(contextIndex);
     expect(html.slice(solutionIndex)).toContain('return response.ok;');
     expect(html).not.toMatch(/<details[^>]*\bopen/);
   });
 
-  it('exposes individual, all, and random question-bank modes in the Item Reader', () => {
+  it('exposes individual, question navigation, and random question-bank modes in the Item Reader', () => {
     const view = {
       item: {
         content: {

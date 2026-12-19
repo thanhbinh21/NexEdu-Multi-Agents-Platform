@@ -6,7 +6,8 @@ import { ArrowLeft, ArrowRight, CornerDownRight } from 'lucide-react';
 import { getRoadmap, getRoadmapItem } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { ItemProgress } from '@/components/roadmap/learner/item-progress';
-import { RoadmapItemContent } from '@/components/roadmap/reader/roadmap-item-content';
+import { ReaderContents } from '@/components/roadmap/reader/reader-contents';
+import { RoadmapItemContent, readerSections } from '@/components/roadmap/reader/roadmap-item-content';
 import { RoadmapRetry } from '@/components/roadmap/learner/roadmap-retry';
 import { orderedRoadmapPlacements } from '@/components/roadmap/reader/roadmap-placement-order';
 import { getTechTheme } from '@/components/roadmap/reader/roadmap-tech-theme';
@@ -104,10 +105,10 @@ export default async function RoadmapItemPage({
   const returnHref = `/roadmaps/${slug}${queryString}#roadmap-item-${itemId}`;
 
   return (
-    <PublicPageShell publicPresentation="discovery" mainClassName="py-4 md:py-8">
-      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-8">
-        <aside className="min-w-0 space-y-4 lg:sticky lg:top-24" aria-label="Điều hướng chủ đề">
-          <div className="glass-panel space-y-4 rounded-2xl border-white/75 p-4 shadow-xs">
+    <PublicPageShell publicPresentation="discovery" className="bg-none! bg-muted/30" mainClassName="max-w-[1536px] px-3 py-4 md:px-6 md:py-6 lg:px-8">
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8">
+        <aside className="min-w-0 space-y-4 lg:top-24 lg:[@media(min-height:700px)]:sticky has-[details[open]]:static!" aria-label="Điều hướng chủ đề">
+          <div className="space-y-4 rounded-xl border border-border bg-card p-4">
             <Link
               prefetch={false}
               href={returnHref}
@@ -122,7 +123,8 @@ export default async function RoadmapItemPage({
                 <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
                   Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
                 </p>
-                <ul className="max-h-56 space-y-1 overflow-y-auto pr-1 [scrollbar-width:thin]">
+                <details><summary className="cursor-pointer py-2 text-sm font-medium text-primary">Các bài cùng giai đoạn</summary>
+                <ul className="space-y-1">
                   {sameGroupPlacements.map((p) => {
                     const sibling = detail.items.find((i) => i.id === p.itemId);
                     const isCurrent = p.itemId === itemId;
@@ -132,7 +134,7 @@ export default async function RoadmapItemPage({
                           prefetch={false}
                           href={`/roadmaps/${slug}/items/${p.itemId}${queryString}`}
                           aria-current={isCurrent ? 'page' : undefined}
-                          className={`block truncate rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                          className={`block rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
                             isCurrent
                               ? 'bg-primary/12 font-bold text-primary'
                               : 'text-foreground/80 hover:bg-white/70 hover:text-primary'
@@ -143,20 +145,11 @@ export default async function RoadmapItemPage({
                       </li>
                     );
                   })}
-                </ul>
+                </ul></details>
               </div>
             )}
 
-            <nav aria-label="Mục lục bài học" className="hidden space-y-1 border-t border-white/50 pt-3 lg:block">
-              <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Trong mục này</p>
-              <a href="#tang-1-cot-loi" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Kiến thức cốt lõi</a>
-              {!!result.data.item.content?.examples?.length && (
-                <a href="#vi-du-minh-hoa" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Ví dụ minh họa</a>
-              )}
-              <a href="#tang-2-tai-lieu" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Tài liệu đọc thêm</a>
-              <a href="#tang-3-on-tap" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Câu hỏi ôn tập</a>
-              <a href="#ghi-chu-ca-nhan" className="block rounded-lg px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-white/60 hover:text-foreground">Vị trí đọc &amp; Ghi chú</a>
-            </nav>
+            <ReaderContents sections={readerSections(result.data)} />
 
             <div className="border-t border-white/50 pt-3">
               <Link
@@ -171,7 +164,7 @@ export default async function RoadmapItemPage({
           </div>
         </aside>
 
-        <div className="flex min-w-0 max-w-4xl flex-col gap-6">
+        <div className="flex min-w-0 flex-col gap-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <Link href="/" className="hover:text-primary transition-colors">
@@ -186,7 +179,7 @@ export default async function RoadmapItemPage({
                 {roadmap.data.roadmap.title}
               </Link>
               <span aria-hidden="true">/</span>
-              <span className="font-semibold text-foreground truncate max-w-[200px] sm:max-w-md">
+              <span className="font-semibold text-foreground break-words">
                 {result.data.item.title}
               </span>
             </nav>
@@ -200,7 +193,7 @@ export default async function RoadmapItemPage({
             </Link>
           </div>
 
-          <header className={`flex flex-col gap-4 rounded-3xl border ${theme.cardStyles} p-6 shadow-xs backdrop-blur-md md:p-8 relative overflow-hidden`}>
+          <header className="flex flex-col gap-3 border-b border-border pb-5">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${theme.badgeStyles}`}>
                 <DomainIcon className="size-3.5" aria-hidden="true" />
@@ -230,20 +223,20 @@ export default async function RoadmapItemPage({
               <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold tracking-tight text-foreground">
                 {result.data.item.title}
               </h1>
-              <p className="text-base leading-relaxed text-foreground/85 font-medium">
+              <p className="max-w-[80ch] text-base leading-relaxed text-foreground/85">
                 {result.data.item.summary}
               </p>
             </div>
           </header>
 
           {(prerequisites.length > 0 || unlocks.length > 0) && (
-            <section aria-label="Quan hệ chủ đề trong lộ trình" className="grid gap-5 rounded-2xl border border-white/80 bg-white/70 p-5 shadow-xs backdrop-blur-sm sm:grid-cols-2">
+            <section aria-label="Quan hệ chủ đề trong lộ trình" className="grid gap-5 sm:grid-cols-2">
+              {prerequisites.length > 0 && (
               <div className="flex flex-col gap-2.5">
                 <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <CornerDownRight className="size-3.5 text-primary" aria-hidden="true" />
                   Nền tảng nên học trước
                 </span>
-                {prerequisites.length > 0 ? (
                   <ul className="flex flex-wrap gap-2">
                     {prerequisites.map(({ rel, item: prereqItem }) => (
                       <li key={rel.id}>
@@ -260,17 +253,14 @@ export default async function RoadmapItemPage({
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">Chưa có gợi ý nền tảng học trước cho chủ đề này.</p>
-                )}
-              </div>
+              </div>)}
 
+              {unlocks.length > 0 && (
               <div className="flex flex-col gap-2.5">
                 <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                   <ArrowRight className="size-3.5 text-emerald-600" aria-hidden="true" />
                   Chủ đề tiếp nối
                 </span>
-                {unlocks.length > 0 ? (
                   <ul className="flex flex-wrap gap-2">
                     {unlocks.map(({ rel, item: unlockItem }) => (
                       <li key={rel.id}>
@@ -287,14 +277,11 @@ export default async function RoadmapItemPage({
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">Chủ đề kết thúc chặng hoặc chuyên sâu.</p>
-                )}
-              </div>
+              </div>)}
             </section>
           )}
 
-          <div className="rounded-3xl border border-white/85 bg-white/85 p-5 shadow-xs backdrop-blur-md md:p-9">
+          <div className="rounded-xl border border-border bg-card p-4 md:p-8">
             <RoadmapItemContent view={result.data} />
           </div>
 
@@ -308,12 +295,12 @@ export default async function RoadmapItemPage({
                 <Link
                   prefetch={false}
                   href={`/roadmaps/${slug}/items/${prevPlacement.itemId}${queryString}`}
-                  className="glass-panel flex items-center gap-3 rounded-2xl border-white/75 p-4 transition-all hover:-translate-y-0.5 hover:shadow-md"
+                  className="border border-border bg-card flex items-center gap-3 rounded-xl p-4 hover:border-primary/50"
                 >
                   <ArrowLeft className="size-4 shrink-0 text-primary" aria-hidden="true" />
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Chủ đề trước</p>
-                    <p className="truncate text-sm font-bold text-foreground">{prevItem?.title ?? prevPlacement.itemId}</p>
+                    <p className="text-sm font-bold text-foreground">{prevItem?.title ?? prevPlacement.itemId}</p>
                   </div>
                 </Link>
               ) : <div />}
@@ -321,11 +308,11 @@ export default async function RoadmapItemPage({
                 <Link
                   prefetch={false}
                   href={`/roadmaps/${slug}/items/${nextPlacement.itemId}${queryString}`}
-                  className="glass-panel flex items-center justify-end gap-3 rounded-2xl border-white/75 p-4 text-right transition-all hover:-translate-y-0.5 hover:shadow-md"
+                  className="border border-border bg-card flex items-center justify-end gap-3 rounded-xl p-4 text-right hover:border-primary/50"
                 >
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Chủ đề tiếp theo</p>
-                    <p className="truncate text-sm font-bold text-foreground">{nextItem?.title ?? nextPlacement.itemId}</p>
+                    <p className="text-sm font-bold text-foreground">{nextItem?.title ?? nextPlacement.itemId}</p>
                   </div>
                   <ArrowRight className="size-4 shrink-0 text-primary" aria-hidden="true" />
                 </Link>

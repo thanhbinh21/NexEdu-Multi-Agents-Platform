@@ -15,26 +15,31 @@ describe('roadmap question bank', () => {
     expect(new Set(round.map(question => question.key)).size).toBe(3);
   });
 
-  it('shows all questions while keeping every solution collapsed by default', () => {
-    const html = renderToStaticMarkup(<RoadmapQuestionBank questions={questions} initialMode="all" />);
+  it('renders a single prompt without the answer or explanation', () => {
+    const html = renderToStaticMarkup(<RoadmapQuestionBank questions={questions} />);
     expect(html).toContain('Question one');
-    expect(html).toContain('Question two');
-    expect(html).toContain('Question three');
-    expect(html).toContain('Answer one');
-    expect(html).not.toMatch(/<details[^>]*\bopen/);
+    expect(html).not.toContain('Question two');
+    expect(html).not.toContain('Question three');
+    expect(html).not.toContain('Answer one');
+    expect(html).toContain('Câu 1/3');
+    expect(html).toContain('Câu tiếp theo');
   });
 
-  it('shows a group in random mode and keeps group sizing controls enabled', () => {
+  it('offers selectable options without marking the answer', () => {
+    const html = renderToStaticMarkup(<RoadmapQuestionBank questions={[{
+      ...questions[0]!, options: ['Alpha', 'Beta'], correctOption: 0, explanation: 'Reason',
+    }]} />);
+    expect(html.match(/type="radio"/g)).toHaveLength(2);
+    expect(html).not.toContain('Reason');
+    expect(html).not.toContain('Answer one');
+  });
+
+  it('only shows one question in a random group', () => {
     const html = renderToStaticMarkup(<RoadmapQuestionBank questions={questions} initialMode="random" />);
     expect(html).toContain('5 câu');
     expect(html).toContain('10 câu');
     expect(html).toContain('Trộn lại');
-    expect(html).toContain('3 câu trong nhóm');
-    expect(html).toContain('Question one');
-    expect(html).toContain('Question two');
-    expect(html).toContain('Question three');
-    expect(html.match(/<summary/g)).toHaveLength(3);
-    expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>5 câu/);
-    expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*>10 câu/);
+    expect(html.match(/Question (one|two|three)/g)).toHaveLength(1);
+    expect(html).not.toContain('Answer ');
   });
 });
