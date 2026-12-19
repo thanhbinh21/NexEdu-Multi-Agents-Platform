@@ -107,6 +107,23 @@ describe('Creator Path fixed-price presentation', () => {
     expect((html.slice(0, html.indexOf('<section aria-labelledby="path-stages"')).match(/<section /g) || [])).toHaveLength(2);
   });
 
+  it('distinguishes new free lessons from paid trials without changing the pinned registration', () => {
+    auth.user = { id: 'learner' };
+    const entry = { id: 'entry', kind: 'CONTENT' as const, contentId: 'content', title: 'HTTP', context: '', availability: 'AVAILABLE' as const, access: 'FREE' as const, href: '/learn/content/lesson/first', courseVersionId: 'version', lessonKey: 'lesson:first', price: 0, reason: null };
+    const html = markup(0, {
+      revision: 2,
+      stages: [{ id: 'stage', title: 'Bắt đầu', entries: [entry, { ...entry, id: 'second', contentId: 'second' }] }],
+    }, { learnerId: 'learner', status: 'ready', manifest: {
+      entries: [{ contentId: 'content', learnedCourseVersionId: 'version' }],
+      entitledContentIds: ['content'], pathRevision: 1, learningMode: 'FREE',
+      contentOrder: ['content'], unlockedContentIds: ['content'], completedContentIds: [],
+    } });
+    expect(html).not.toContain('Học thử miễn phí');
+    expect(html).toContain('Có bài mới');
+    expect(html).toContain('Học miễn phí');
+    expect(html).toContain('Vào học</a>');
+  });
+
   it('hides the free trial for an existing path registration even when some contents are not yet in its manifest', () => {
     auth.user = { id: 'learner' };
     const entry = { id: 'entry', kind: 'CONTENT' as const, contentId: 'content', title: 'HTTP', context: '', availability: 'AVAILABLE' as const, access: 'FREE' as const, href: '/learn/content/lesson/first', courseVersionId: 'version', lessonKey: 'lesson:first', price: 0, reason: null };

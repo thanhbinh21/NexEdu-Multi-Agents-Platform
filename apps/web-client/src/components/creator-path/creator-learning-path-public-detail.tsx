@@ -78,8 +78,8 @@ function TransferCountdown({ expiresAt, orderId, onExpire }: {
   );
 }
 
-function formatPrice(price: number | null, access: string): string {
-  if (access === 'FREE') return 'Học thử miễn phí';
+function entryAccessLabel(access: string, isPaidPath: boolean): string {
+  if (access === 'FREE') return isPaidPath ? 'Học thử miễn phí' : 'Miễn phí';
   if (access === 'PAID') return 'Trong lộ trình';
   if (access === 'EXTERNAL') return 'Tài liệu ngoài miễn phí';
   return 'Quyền truy cập được kiểm tra tại Course';
@@ -212,6 +212,9 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
   const registeredPathContentIds = enrollmentProgress?.contentOrder ?? pathContentIds;
   const hasFullPathAccess = Boolean(access?.manifest) && registeredPathContentIds.length > 0
     && registeredPathContentIds.every((contentId) => enrolledContentIds.includes(contentId));
+  const hasNewFreeLessons = listedPrice === 0 && hasFullPathAccess && pathContentIds.some(
+    id => !registeredPathContentIds.includes(id) && !enrolledContentIds.includes(id),
+  );
   const completedContentIds = new Set(enrollmentProgress?.completedContentIds ?? []);
   const pathContentEntries = path?.schemaVersion === 2 ? path.stages.flatMap((stage) => stage.entries) : [];
   const firstEnrolledContent = path?.schemaVersion === 2
@@ -686,16 +689,16 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                 </div>
               ) : <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:items-center">
                 <div className="min-w-0">
-                  <h2 id="path-purchase-title" className="text-lg font-semibold">{hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : 'Cam kết khi tham gia lộ trình'}</h2>
+                  <h2 id="path-purchase-title" className="text-lg font-semibold">{hasNewFreeLessons ? 'Có bài mới trong lộ trình' : hasFullPathAccess ? 'Bạn đã có quyền học lộ trình' : learningHref ? 'Bạn đã có Content được mở khóa' : 'Cam kết khi tham gia lộ trình'}</h2>
                   <ul aria-label="Cam kết học tập" className="mt-3 max-w-2xl list-disc space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
                     <li>Truy cập đầy đủ các nội dung trong lộ trình đã đăng ký.</li>
                     <li>Lưu tiến độ để tiếp tục học khi quay lại.</li>
-                    <li>Nhận các cập nhật nội dung được Creator xuất bản cho lộ trình.</li>
+                    <li>{hasNewFreeLessons ? 'Chọn “Học miễn phí” ở bài mới và xác nhận ghi danh để cập nhật lộ trình. Tiến độ cũ được giữ nguyên.' : 'Nhận các cập nhật nội dung được Creator xuất bản cho lộ trình.'}</li>
                   </ul>
                 </div>
                 <div className="shrink-0 sm:text-right">
                   <p className="text-xs font-medium text-muted-foreground">{hasFullPathAccess ? 'Trạng thái' : 'Giá trọn lộ trình'}</p>
-                  <p className="text-3xl font-semibold tabular-nums">{hasFullPathAccess ? 'Đã mở khóa' : listedPrice === null ? 'Đang cập nhật' : listedPrice === 0 ? 'Miễn phí' : `${listedPrice.toLocaleString('vi-VN')}đ`}</p>
+                  <p className="text-3xl font-semibold tabular-nums">{hasNewFreeLessons ? 'Có bài mới' : hasFullPathAccess ? 'Đã mở khóa' : listedPrice === null ? 'Đang cập nhật' : listedPrice === 0 ? 'Miễn phí' : `${listedPrice.toLocaleString('vi-VN')}đ`}</p>
                   {listedPrice === null && <p className="mt-1 text-xs text-muted-foreground">Giá thanh toán sẽ được máy chủ kiểm tra trước khi tạo đơn.</p>}
                 </div>
                 <div className="flex w-full shrink-0 flex-col gap-2 sm:w-auto">
@@ -821,7 +824,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
                                 <div className="mb-1.5 flex flex-wrap items-center gap-2">
                                   <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-primary">Content {String(entryIndex + 1).padStart(2, '0')}</span>
                                   <span className={cn('inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold', entry.access === 'FREE' ? 'bg-emerald-50 text-emerald-700' : 'bg-primary/8 text-primary')}>
-                                    {entry.contentId && enrolledContentIds.includes(entry.contentId) ? 'Đã mở khóa' : formatPrice(entry.price, entry.access)}
+                                    {entry.contentId && enrolledContentIds.includes(entry.contentId) ? 'Đã mở khóa' : entryAccessLabel(entry.access, isPaidPath)}
                                   </span>
                                 </div>
                                 <p className="text-[15px] font-semibold leading-snug tracking-tight text-foreground">{entry.title}</p>
@@ -840,7 +843,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
             ) : path.stages.map((stage, index) => <section key={stage.id} aria-labelledby={`stage-${stage.id}`} className="rounded-2xl border border-white/70 bg-white/55 p-4 shadow-sm sm:p-6"><div className="flex items-start gap-3"><span className="grid size-9 shrink-0 place-items-center rounded-full bg-primary/10 font-bold text-primary" aria-hidden="true">{index + 1}</span><div><h3 id={`stage-${stage.id}`} className="text-lg font-semibold">{stage.title}</h3>{stage.description && <p className="mt-1 text-sm text-muted-foreground">{stage.description}</p>}</div></div>
               <ul className="mt-4 space-y-3">{stage.entries.map((entry, entryIndex) => <li key={entry.id} className={path.schemaVersion === 2 ? `relative flex items-start gap-3 ${sectionsView ? 'rounded-xl border border-border/70 bg-white/70 p-3' : ''}` : 'flex flex-col gap-3 rounded-lg border bg-white/75 p-4 sm:flex-row sm:items-center sm:justify-between'}>
                   {path.schemaVersion === 2 && <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-xs font-bold text-muted-foreground" aria-label={`Content ${entryIndex + 1}`}>{entryIndex + 1}</span>}
-                  <div className={path.schemaVersion === 2 ? `flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-white/80 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between ${sectionsView ? 'border-transparent bg-transparent p-0 shadow-none' : ''}` : 'contents'}><div className="min-w-0"><p className="font-semibold">{entry.title}</p><p className="mt-1 text-sm text-muted-foreground">{entry.context}</p><p className="mt-2 text-xs text-muted-foreground">{entry.contentId && enrolledContentIds.includes(entry.contentId) ? 'Đã mở khóa' : formatPrice(entry.price, entry.access)}</p>{entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}</div>
+                  <div className={path.schemaVersion === 2 ? `flex min-w-0 flex-1 flex-col gap-3 rounded-xl border border-white/80 bg-white/85 p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between ${sectionsView ? 'border-transparent bg-transparent p-0 shadow-none' : ''}` : 'contents'}><div className="min-w-0"><p className="font-semibold">{entry.title}</p><p className="mt-1 text-sm text-muted-foreground">{entry.context}</p><p className="mt-2 text-xs text-muted-foreground">{entry.contentId && enrolledContentIds.includes(entry.contentId) ? 'Đã mở khóa' : entryAccessLabel(entry.access, isPaidPath)}</p>{entry.reason && <p className="mt-1 text-xs text-amber-800">{entry.reason}</p>}</div>
                     {entry.availability === 'UNAVAILABLE' || !entry.href ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground"><LockKeyhole className="size-4" aria-hidden="true" />Hiện chưa khả dụng</span> : entry.access === 'EXTERNAL' ? <a className="inline-flex shrink-0 items-center justify-center rounded-md border bg-background px-3 py-2 text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" href={entry.href} target="_blank" rel="noreferrer">Mở tài liệu <ExternalLink className="ml-2 size-4" aria-hidden="true" /></a> : isSequentiallyLocked(entry) ? <span className="inline-flex shrink-0 items-center gap-2 text-sm text-muted-foreground" aria-label="Content đang khóa theo tiến độ lộ trình"><LockKeyhole className="size-4" aria-hidden="true" />Hoàn thành bài trước để mở</span> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'FREE' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={!canPurchase || openingContentId === entry.id} className="shrink-0" onClick={() => { requestFreeContentInReader(entry); }}>{openingContentId === entry.id ? 'Đang mở…' : 'Học miễn phí'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Button> : path.schemaVersion === 2 && entry.kind === 'CONTENT' && entry.access === 'PAID' && !enrolledContentVersions[entry.contentId ?? ''] ? <Button id={`creator-path-entry-${entry.id}`} type="button" variant="outline" disabled={checkoutLoading || !canPurchase} className="shrink-0" onClick={() => { void prepareCheckout(); }}>Mở khóa qua lộ trình</Button> : <Button asChild variant="outline" className="shrink-0"><Link id={`creator-path-entry-${entry.id}`} href={path.schemaVersion === 2 ? hrefForEntry(entry, sectionsView ? 'sections' : 'graph') : entry.href} target={entry.kind === 'CONTENT' ? '_blank' : undefined} rel={entry.kind === 'CONTENT' ? 'noreferrer' : undefined}>{entry.kind === 'CONTENT' ? 'Học' : 'Mở nội dung'} <ExternalLink className="ml-2 size-4" aria-hidden="true" /></Link></Button>}
                   </div>
                 </li>)}</ul>
@@ -867,7 +870,7 @@ export function CreatorLearningPathPublicDetail({ slug, path, pathError, initial
         onClose={() => setFreeContentEnrollmentTarget(null)}
         onConfirm={confirmFreeContentEnrollment}
         title="Xác nhận ghi danh miễn phí"
-        message="Bạn có muốn ghi danh miễn phí khóa này không?"
+        message={hasNewFreeLessons ? 'Ghi danh miễn phí vào phiên bản mới để học bài bổ sung? Tiến độ hiện tại sẽ được giữ nguyên.' : 'Bạn có muốn ghi danh miễn phí lộ trình này không?'}
         cancelLabel="Hủy"
         confirmLabel="Ghi danh miễn phí"
         loadingLabel="Đang mở bài học…"
