@@ -116,13 +116,8 @@ describe('CoursePublicClient', () => {
 
   it('matches multiple roadmap targets in a single query across orders and connectors while preserving single-target and NO_MATCH semantics', async () => {
     const dataset = publicRoadmapDataset(ROADMAP_DATASET);
-    vi.stubEnv('COURSE_SERVICE_URL', 'http://course.test');
-    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      success: true, code: 200, message: 'ok', data: { dataset, fingerprint: 'd'.repeat(64) }, trace_id: 'trace-multi-1',
-    }), { status: 200 })));
-
     const client = new CoursePublicClient();
+    vi.spyOn(client, 'getAgentSnapshot').mockResolvedValue({ dataset, fingerprint: 'd'.repeat(64) });
 
     for (const query of [
       'Python Kỹ sư Dữ liệu',
@@ -195,13 +190,8 @@ describe('CoursePublicClient', () => {
     const validRoadmapIds = new Set(dataset.roadmaps.map(r => r.id));
     const validItemIds = new Set(dataset.items.map(i => i.id));
     let snapshotFingerprint = 'e'.repeat(64);
-    vi.stubEnv('COURSE_SERVICE_URL', 'http://course.test');
-    vi.stubEnv('SERVICE_CLIENT_AUTH_KEYS', JSON.stringify([key]));
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      success: true, code: 200, message: 'ok', data: { dataset, fingerprint: snapshotFingerprint }, trace_id: 'trace-arm-a',
-    }), { status: 200 })));
-
     const client = new CoursePublicClient();
+    vi.spyOn(client, 'getAgentSnapshot').mockImplementation(async () => ({ dataset, fingerprint: snapshotFingerprint }));
     const results: Array<{ caseId: string; cohort: string; armStatus: string; refs: string[]; hitsRequired: boolean }> = [];
 
     for (const c of cases) {
@@ -212,6 +202,7 @@ describe('CoursePublicClient', () => {
       const page = await client.searchRoadmaps({ version: 1, query: c.catalogQuery.query, limit: c.catalogQuery.limit }, `trace-${c.caseId}`);
       if (c.catalogQuery.staleCursorCheck) {
         expect(page.status).toBe('OK');
+        expect(page.status === 'OK' && page.nextCursor, c.caseId).toBeTruthy();
         if (page.status === 'OK' && page.nextCursor) {
           snapshotFingerprint = 'f'.repeat(64);
           const stale = await client.searchRoadmaps({ version: 1, query: c.catalogQuery.query, limit: c.catalogQuery.limit, cursor: page.nextCursor }, `trace-${c.caseId}-stale`);
@@ -245,6 +236,9 @@ describe('CoursePublicClient', () => {
       results.push({ caseId: c.caseId, cohort: c.cohort, armStatus: 'OK', refs: [...new Set(refs)], hitsRequired });
     }
 
+    const applicable = results.filter(row => row.armStatus !== 'ABSTAIN_NOT_APPLICABLE');
+    expect(applicable).toHaveLength(19);
+    expect(applicable.filter(row => !row.hitsRequired).map(row => row.caseId)).toEqual([]);
     const r11 = results.find(r => r.caseId === 'R11');
     expect(r11?.armStatus).toBe('OK'); // Raw item-id query 'sql-transactions' now resolves roadmap.sql
     expect(r11?.hitsRequired).toBe(true);
