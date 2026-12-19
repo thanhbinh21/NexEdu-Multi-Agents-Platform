@@ -105,10 +105,64 @@ export default async function RoadmapItemPage({
   const returnHref = `/roadmaps/${slug}${queryString}#roadmap-item-${itemId}`;
 
   return (
-    <PublicPageShell publicPresentation="discovery" className="bg-none! bg-muted!" mainClassName="max-w-[1536px] px-3 py-4 md:px-6 md:py-6 lg:px-8">
-      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start lg:gap-8">
+    <PublicPageShell publicPresentation="discovery" mainClassName="flex flex-col gap-6 py-4 md:gap-8 md:py-8">
+      <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-sm text-foreground/80">
+        <Link href="/" className="hover:text-primary transition-colors">
+          Trang chủ
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link href="/roadmaps" className="hover:text-primary transition-colors">
+          Lộ trình
+        </Link>
+        <span aria-hidden="true">/</span>
+        <Link prefetch={false} href={returnHref} className="hover:text-primary transition-colors font-medium text-foreground/80">
+          {roadmap.data.roadmap.title}
+        </Link>
+        <span aria-hidden="true">/</span>
+        <span className="font-semibold text-foreground break-words">
+          {result.data.item.title}
+        </span>
+      </nav>
+
+      <header className="flex flex-col gap-3 rounded-3xl border border-white/80 bg-white/75 p-6 shadow-xs backdrop-blur-xl md:p-8">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${theme.badgeStyles}`}>
+            <DomainIcon className="size-3.5" aria-hidden="true" />
+            <span>{theme.domainLabel}</span>
+          </div>
+          <span className="inline-flex items-center rounded-md border border-border/60 bg-background/80 px-2 py-0.5 text-xs font-mono font-semibold text-foreground/80">
+            #{String(placementNumber).padStart(2, '0')}
+          </span>
+          <Badge
+            variant="outline"
+            className={
+              placement.importance === 'REQUIRED'
+                ? 'border-primary/30 bg-primary/10 text-blue-700 font-semibold text-xs'
+                : 'border-border/80 bg-muted/40 text-foreground/80 text-xs'
+            }
+          >
+            {importanceLabel}
+          </Badge>
+          {group && (
+            <span className="text-xs font-medium text-foreground/80">
+              Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold tracking-tight text-foreground">
+            {result.data.item.title}
+          </h1>
+          <p className="max-w-[80ch] text-base leading-relaxed text-foreground/85">
+            {result.data.item.summary}
+          </p>
+        </div>
+      </header>
+
+      <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[224px_minmax(0,1fr)] lg:items-start">
         <aside className="min-w-0 space-y-4 lg:top-24 lg:[@media(min-height:700px)]:sticky has-[details[open]]:static!" aria-label="Điều hướng chủ đề">
-          <div className="space-y-4 rounded-xl border border-border bg-card p-4">
+          <div className="space-y-4 rounded-2xl border border-white/80 bg-card p-4 shadow-xs">
             <Link
               prefetch={false}
               href={returnHref}
@@ -164,65 +218,9 @@ export default async function RoadmapItemPage({
           </div>
         </aside>
 
-        <div className="contents lg:flex lg:min-w-0 lg:flex-col lg:gap-6">
-          <div className="order-first flex flex-wrap items-center justify-between gap-2">
-            <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-sm text-foreground/80">
-              <Link href="/" className="hover:text-primary transition-colors">
-                Trang chủ
-              </Link>
-              <span aria-hidden="true">/</span>
-              <Link href="/roadmaps" className="hover:text-primary transition-colors">
-                Lộ trình
-              </Link>
-              <span aria-hidden="true">/</span>
-              <Link prefetch={false} href={returnHref} className="hover:text-primary transition-colors font-medium text-foreground/80">
-                {roadmap.data.roadmap.title}
-              </Link>
-              <span aria-hidden="true">/</span>
-              <span className="font-semibold text-foreground break-words">
-                {result.data.item.title}
-              </span>
-            </nav>
-          </div>
-
-          <header className="order-first flex flex-col gap-3 border-b border-border pb-5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${theme.badgeStyles}`}>
-                <DomainIcon className="size-3.5" aria-hidden="true" />
-                <span>{theme.domainLabel}</span>
-              </div>
-              <span className="inline-flex items-center rounded-md border border-border/60 bg-background/80 px-2 py-0.5 text-xs font-mono font-semibold text-muted-foreground">
-                #{String(placementNumber).padStart(2, '0')}
-              </span>
-              <Badge
-                variant="outline"
-                className={
-                  placement.importance === 'REQUIRED'
-                    ? 'border-primary/30 bg-primary/10 text-blue-700 font-semibold text-xs'
-                    : 'border-border/80 bg-muted/40 text-muted-foreground text-xs'
-                }
-              >
-                {importanceLabel}
-              </Badge>
-              {group && (
-                <span className="text-xs font-medium text-foreground/80">
-                  Giai đoạn {String(group.order + 1).padStart(2, '0')}: {group.title}
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2.5">
-              <h1 className="text-2xl md:text-3xl lg:text-4xl font-extrabold tracking-tight text-foreground">
-                {result.data.item.title}
-              </h1>
-              <p className="max-w-[80ch] text-base leading-relaxed text-foreground/85">
-                {result.data.item.summary}
-              </p>
-            </div>
-          </header>
-
+        <div className="flex min-w-0 flex-col gap-6 md:gap-8">
           {(prerequisites.length > 0 || unlocks.length > 0) && (
-            <section aria-label="Quan hệ chủ đề trong lộ trình" className="grid gap-5 sm:grid-cols-2">
+            <section aria-label="Quan hệ chủ đề trong lộ trình" className="grid gap-5 rounded-2xl border border-white/80 bg-white/75 p-4 shadow-xs backdrop-blur-xl sm:grid-cols-2">
               {prerequisites.length > 0 && (
               <div className="flex flex-col gap-2.5">
                 <span className="text-xs font-bold uppercase tracking-wider text-foreground/80 flex items-center gap-1.5">
@@ -273,11 +271,11 @@ export default async function RoadmapItemPage({
             </section>
           )}
 
-          <div className="rounded-xl border border-border bg-card p-4 md:p-8">
+          <div className="rounded-3xl border border-white/80 bg-card p-4 shadow-xs md:p-6">
             <RoadmapItemContent view={result.data} />
           </div>
 
-          <div id="ghi-chu-ca-nhan" className="scroll-mt-24 rounded-2xl border border-white/80 bg-white/75 p-5 shadow-xs backdrop-blur-md md:p-6">
+          <div id="ghi-chu-ca-nhan" className="scroll-mt-24 rounded-2xl border border-white/80 bg-card p-5 shadow-xs md:p-6">
             <ItemProgress roadmap={roadmap.data.roadmap} itemId={itemId} returnTo={`/roadmaps/${slug}/items/${itemId}${queryString}`} />
           </div>
 
