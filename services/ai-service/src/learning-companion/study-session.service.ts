@@ -319,7 +319,9 @@ export class StudySessionService {
         : typeof this.runtime.grounding?.retrieveCompanionKnowledge === 'function'
           ? { bundle: await this.runtime.grounding.retrieveCompanionKnowledge(goal, signal) }
           : { bundle: { query: goal, retrievalReason: 'NO_MATCH' as const, passages: [], relatedResources: [] } };
-      const concepts = studyGoalConcepts(goal);
+      const review = selectPersonalizationScope(goal).intent === 'PERSONALIZED_REVIEW';
+      const concepts = studyGoalConcepts(review ? cleanStudyAgendaGoal(goal) : goal);
+      const covered = new Set<number>();
       const passagesByItem = new Map<string, Array<{ text: string }>>();
       for (const passage of retrieval.bundle.passages) {
         if (passage.target.kind !== 'ITEM' || !passage.providerUseEligible || passage.access !== 'PUBLIC') continue;
@@ -332,6 +334,9 @@ export class StudySessionService {
         if (!item) return false;
         const support = supportedStudyConcepts(concepts, item, passagesByItem.get(id)!);
         if (!support.size) return false;
+        // For focused review, keep ranked hits only when they add another requested concept.
+        if (review && [...support].every(index => covered.has(index))) return false;
+        if (review) for (const index of support) covered.add(index);
         conceptSupportByItem.set(id, support);
         return true;
       }).slice(0, 12);
@@ -736,10 +741,11 @@ export class StudySessionService {
       }
       const command = await tx.aiStudySessionCommand.create({ data: { ownerId: actor.userId, conversationId, sessionId: session.id,
         kind, requestId: request.requestId, requestHash, expectedRevision: request.expectedRevision, resultRevision: session.revision, turnId, runId } });
-      // Only a fresh deterministic answer has its final, validated state in this transaction.
-      return kind === 'RESPOND' && !turnId ? { command, graded: session } : { command };
+      // A fresh START already validated sources. A second remote read after commit
+      // can report failure while the worker is already generating the quiz.
+      return isStartV2 || (kind === 'RESPOND' && !turnId) ? { command, fresh: session } : { command };
     }, { timeout: 15_000 });
-    if ('graded' in saved && saved.graded) return projectStudySession(saved.graded);
+    if ('fresh' in saved && saved.fresh) return projectStudySession(saved.fresh);
     return this.replay(actor, conversationId, saved.command);
   }
 

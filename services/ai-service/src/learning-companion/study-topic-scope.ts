@@ -2,6 +2,7 @@ export function cleanStudyAgendaGoal(goal: string): string {
   const numberWords = '(?:\\d+(?:[.,]\\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|một|mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười(?:\\s+(?:một|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín))?|hai\\s+mươi)';
   const topic = goal.match(/\nClarification answer for TOPIC: ([^\n]+)/u)?.[1];
   return (topic ?? goal).normalize('NFKC')
+    .replace(/^ôn tiếp phần (?:mình từng sai|chưa hoàn thành) về\s+/iu, '')
     .replace(/^(?:hãy\s+)?(?:tạo|mở|bắt đầu|cho|soạn|làm)(?:\s+cho)?(?:\s+(?:tôi|mình|em))?\s+(?=(?:(?:một|1)\s+)?(?:phiên|bài|buổi|bộ|quiz|trắc nghiệm|\d+\s+câu))/iu, '')
     .replace(/^(?:(?:một|1)\s+)?(?:phiên|bài|buổi|bộ)\s+(?:ôn tập|luyện tập|trắc nghiệm|kiểm tra kiến thức)\s*/iu, '')
     .replace(/(?:bằng tiếng (?:Việt|Anh)|in (?:Vietnamese|English))[\s.!?]*$/iu, '')
@@ -17,7 +18,7 @@ export function cleanStudyAgendaGoal(goal: string): string {
     .replace(/\b(?:in|for)\s+\d+\s+minutes?\b/giu, ' ')
     .replace(/(?:ôn\s+)?\d+\s*(?:phút|minutes?)/giu, ' ')
     .replace(/[,;]\s*(?:do not|don't|never|không|đừng)\s+(?:show|reveal|give|hiện|đưa|tiết lộ)\s+(?:the\s+)?(?:answers?|đáp án)(?:\s+(?:before|until|trước khi)[^,;]*)?\.?\s*$/iu, '')
-    .replace(/[,:;!?]+|\.(?=\s|$)/gu, ' ')
+    .replace(/[:!?]+|\.(?=\s|$)|[,;]+\s*$/gu, ' ')
     .replace(/\s+(?:with|using|với|cùng|and|và)\s*$/iu, '')
     .replace(/\s+/gu, ' ').trim();
 }
@@ -26,6 +27,7 @@ export function cleanStudyAgendaGoal(goal: string): string {
 export function needsStudyTopic(goal: string): boolean {
   const subject = goal.replace(/(?:called|named|có tên|đặt tên)\s+["\x60][^"\x60]+["\x60]/giu, '')
     .replace(/["\x60]/gu, '');
-  const rest = cleanStudyAgendaGoal(subject).normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/gu, 'd').toLowerCase();
+  const rest = cleanStudyAgendaGoal(subject).replace(/[,;]+/gu, ' ').trim()
+    .normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/gu, 'd').toLowerCase();
   return /^(?:(?:hay|ban|giup|tao|cho|minh|toi|em|muon|can|bat dau|mo|mot|phien|bai|buoi|bo|on tap|luyen tap|kiem tra kien thuc|trac nghiem|cau hoi|ve|chu de|gom|voi|co ban|nang cao|please|can|could|would|you|make|some|a few|several|for|create|start|generate|give|me|a|an|study|coach|practice|review|quiz|session|test|on|about|with|questions?|multiple choice|mcq|the|this|that|topic|nay|do|tren|vua roi|noi dung|1)(?:\s+|$))*$/u.test(rest);
 }

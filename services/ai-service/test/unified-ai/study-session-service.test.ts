@@ -470,6 +470,7 @@ describe('Study session command journal', () => {
 
     const service = new StudySessionService(runtime);
     // Test GENERAL free topic V2 BATCH_MCQ_V1 start with SIMPLE (5/10/8): 1 GENERATE for START, 0 for RESPOND/NEXT/FINISH, 1 opt-in for REVEAL
+    const reread = vi.spyOn(service, 'get');
     const startView = await service.start(actor, convId, {
       schemaVersion: 2,
       requestId: randomUUID(),
@@ -483,6 +484,8 @@ describe('Study session command journal', () => {
       evidenceMode: 'GENERAL',
       questionTarget: 5,
     });
+    expect(startView.pendingTurnId).toBeTruthy();
+    expect(reread).not.toHaveBeenCalled();
     expect(storedSession.maxResponses).toBe(5);
     expect(storedSession.maxGenerates).toBe(8);
 
@@ -670,6 +673,25 @@ describe('Study session command journal', () => {
     expect(runtime.invoke).toHaveBeenCalledTimes(2);
     expect(item.id).toBe('sql-join');
     expect(getPublicRoadmapCatalog).toBeDefined();
+  });
+
+  it('keeps targeted review focused when several catalog hits cover only the same product name', async () => {
+    const items = ['cache', 'persistence', 'pubsub'].map(id => ({ id, title: 'Redis ' + id }));
+    vi.mocked(getPublicRoadmapCatalog).mockResolvedValue({ dataset: { items, roadmaps: [] } } as any);
+    const service = new StudySessionService({
+      prisma: {},
+      grounding: { retrieveCompanionKnowledgeWithDiagnostics: async () => ({ bundle: {
+        passages: items.map(item => ({ target: { kind: 'ITEM', itemId: item.id }, text: item.title,
+          providerUseEligible: true, access: 'PUBLIC' })),
+      } }) },
+      contexts: { resolveCompanionContexts: async (_actor: unknown, refs: any[]) => ({
+        contexts: refs.map(ref => ({ ref, readable: true, providerDisposition: 'ELIGIBLE' })),
+      }) },
+    } as any);
+    const result = await service.sourcesV2(actor, 'Ôn tiếp phần mình từng sai về TTL hết hạn key, Mẫu cache-aside với Redis',
+      'SIMPLE', undefined, new AbortController().signal);
+    expect(result.resolvedItemIds).toEqual(['cache']);
+    expect(result.agenda[0]?.topic).toBe('TTL hết hạn key');
   });
 
   it('keeps MIXED auto-discovered V2 session hash stable across get() revalidation', async () => {
