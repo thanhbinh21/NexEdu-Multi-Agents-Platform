@@ -819,12 +819,12 @@ export function UnifiedWorkspaceFocusPanel({
                 </span>
               )}
               {isBatchQuiz && s.quizProgress && s.quizProgress.answeredCount > 0 && (
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-400">
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-medium text-foreground">
                   Đúng {s.quizProgress.correctCount}/{s.quizProgress.answeredCount}
                 </span>
               )}
             {evidenceLabel && (
-                <span className="rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-muted-foreground">
+                <span className="rounded-full border border-border bg-secondary/50 px-2.5 py-0.5 text-foreground">
                   {evidenceLabel}
                 </span>
               )}
@@ -900,7 +900,7 @@ export function UnifiedWorkspaceFocusPanel({
                     <span className="text-[11px] text-muted-foreground">Lượt trả lời: {attemptCount}/2</span>
                   )}
                   {isBatchQuiz && s.currentAnswer?.focusConcept && (
-                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">
+                    <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-foreground">
                       {s.currentAnswer.focusConcept}
                     </span>
                   )}
@@ -944,7 +944,7 @@ export function UnifiedWorkspaceFocusPanel({
                             >
                               <span className="min-w-0 flex-1">{optionLabel}</span>
                               {isBatchQuiz && s.currentAnswer && (isBatchCorrect || isBatchWrongSelected) && (
-                                <span className={cn('font-semibold', isBatchCorrect ? 'text-emerald-700 dark:text-emerald-400' : 'text-destructive')}>
+                                <span className="font-semibold">
                                   {isBatchCorrect ? (isSelected ? 'Bạn chọn · Đúng' : 'Đáp án đúng') : 'Bạn chọn · Chưa đúng'}
                                 </span>
                               )}
@@ -979,14 +979,7 @@ export function UnifiedWorkspaceFocusPanel({
                     : 'border-amber-500/40 bg-amber-500/10'
                   : 'border-border/80 bg-card/70',
               )} ref={feedbackRef} tabIndex={-1} aria-live="polite">
-                <p className={cn(
-                  'text-xs font-semibold',
-                  isBatchQuiz && s.currentAnswer
-                    ? s.currentAnswer.isCorrect
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-amber-700 dark:text-amber-400'
-                    : 'text-primary',
-                )}>
+                <p className="text-xs font-semibold text-foreground">
                   {isBatchQuiz ? 'Kết quả chấm nhanh' : 'Nhận xét từ Study Coach'}
                 </p>
                 <CompanionMarkdown text={s.feedback} />
@@ -1214,7 +1207,7 @@ export function UnifiedWorkspaceFocusPanel({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  className="border-destructive bg-background text-foreground hover:border-destructive hover:bg-destructive/10 hover:text-foreground"
                   disabled={busy}
                   onClick={() => setCancelConfirmOpen(true)}
                 >
