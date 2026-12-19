@@ -1244,7 +1244,10 @@ describe('Study session command journal', () => {
           agenda: agenda.map((topic, index) => ({ index: index + 1, topic, evidenceMode: 'GENERAL' })),
         },
       } as any);
-      const { goal: providerGoal, responseLanguage } = JSON.parse(messages[1]!.content);
+      const { goal: providerGoal, responseLanguage, answerPositions } = JSON.parse(messages[1]!.content);
+      expect(answerPositions).toHaveLength(20);
+      for (const pos of [0, 1, 2, 3]) expect(answerPositions.filter((p: number) => p === pos)).toHaveLength(5);
+      expect(messages[0]!.content).toContain('answerPositions');
       expect(responseLanguage).toBe(/^(Quiz|Give)/u.test(goal) ? 'English' : 'Vietnamese');
       expect(providerGoal).not.toMatch(/Study Coach|20 câu|20 questions|mỗi lần|one question|pace/iu);
       expect(messages[0]!.content).toContain('The agenda topics define the ONLY subject of the quiz');
