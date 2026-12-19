@@ -575,7 +575,12 @@ test.describe('V2 Study Coach', () => {
       test.skip(process.env.E2E_COACH_COUNT !== String(count), 'One explicitly selected provider case per run');
       test.setTimeout(600_000);
       await login(page, process.env.E2E_STUDENT_FREE_EMAIL!, '/ai');
-      if (count === 12) {
+      const resume = process.env.E2E_COACH_RESUME;
+      if (resume) {
+        expect(resume).toMatch(/^[0-9a-f-]{36}\/[0-9a-f-]{36}$/u);
+        const [conversation, session] = resume.split('/');
+        await page.goto(`${origin}/ai?conversation=${conversation}&session=${session}`);
+      } else if (count === 12) {
         const profile = (await (await aiRequest(page, '/api/learning-companion/capabilities')).json()).data.unifiedConsentProfile;
         const created = await aiRequest(page, '/api/learning-companion/conversations', 'POST', {
           requestId: randomUUID(), engineVersion: 'UNIFIED_V1', workflowMode: 'CHAT',
@@ -604,6 +609,7 @@ test.describe('V2 Study Coach', () => {
       await expect(panel.or(open).first()).toBeVisible({ timeout: 180_000 });
       if (!await panel.isVisible()) await open.click();
       await expect(panel.getByText(`Câu 1/${count}`, { exact: true })).toBeVisible({ timeout: 90_000 });
+      await expect(panel.getByRole('group', { name: /Các lựa chọn trắc nghiệm/ })).toBeVisible({ timeout: 180_000 });
       const query = new URL(page.url()).searchParams;
       const path = `/api/learning-companion/conversations/${query.get('conversation')}/sessions/${query.get('session')}`;
       const read = async () => {

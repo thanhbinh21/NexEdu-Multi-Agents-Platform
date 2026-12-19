@@ -797,8 +797,8 @@ export function UnifiedWorkspaceFocusPanel({
         {s && (
           <>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <p role="status" className="text-sm text-muted-foreground">{sessionStatusText[s.status]}</p>
-              {isV2 && s.questionTarget && (
+              <p role="status" className="text-sm text-muted-foreground">{s.status === 'ACTIVE' && s.currentQuestionIndex === 0 ? 'Đang chuẩn bị phiên ôn.' : sessionStatusText[s.status]}</p>
+              {isV2 && s.questionTarget && s.currentQuestionIndex !== 0 && (
                 <span className="rounded-full bg-primary/10 px-2.5 py-0.5 font-semibold text-primary">
                   Câu {Math.min(s.questionTarget, Math.max(1, s.currentQuestionIndex ?? 1))}/{s.questionTarget}
                 </span>
@@ -814,7 +814,7 @@ export function UnifiedWorkspaceFocusPanel({
                 </span>
               )}
             </div>
-            {isV2 && s.status === 'ACTIVE' && s.questionTarget && s.stage !== 'SUMMARY' && (
+            {isV2 && s.status === 'ACTIVE' && s.questionTarget && s.currentQuestionIndex !== 0 && s.stage !== 'SUMMARY' && (
               <p role="status" aria-label="Tiến độ phiên ôn" className="text-sm font-medium text-foreground">
                 Đang ôn · Câu {Math.min(s.questionTarget, Math.max(1, s.currentQuestionIndex ?? 1))}/{s.questionTarget}
                 {' · '}Đã trả lời {s.quizSummary?.answeredCount ?? s.quizProgress?.answeredCount ?? s.completedQuestionIds?.length ?? 0}/{s.questionTarget}
