@@ -5,7 +5,15 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('learning-operator:admission:v1'));
   PERFORM 1 FROM ai_runtime_authorities WHERE id = 'ai' FOR UPDATE;
   IF EXISTS (SELECT FROM ai_child_tasks WHERE status IN ('QUEUED','RUNNING') OR lease_until > now())
-    OR EXISTS (SELECT FROM ai_unified_runs WHERE status IN ('QUEUED','RUNNING'))
+    OR EXISTS (
+      SELECT FROM ai_unified_runs u WHERE u.status = 'RUNNING'
+        OR (u.status = 'QUEUED' AND NOT EXISTS (
+          -- An expired root can outlive its failed turn without any executable work.
+          SELECT FROM learning_companion_turns t
+          WHERE t.id = u.turn_id AND t.status = 'FAILED' AND t."leaseUntil" IS NULL
+            AND u.deadline_at < now() AND u.reserved_generates = 0 AND u.used_generates = 0
+        ))
+    )
     OR EXISTS (SELECT FROM research_tasks WHERE status IN ('QUEUED','PLANNING','COLLECTING','VERIFYING','SYNTHESIZING') OR lease_until > now())
     OR EXISTS (SELECT FROM learning_companion_turns WHERE status IN ('QUEUED','RUNNING') OR "leaseUntil" > now())
     OR EXISTS (SELECT FROM learning_operator_tasks WHERE status IN ('QUEUED','RUNNING','APPLY_QUEUED','VERIFYING') OR "leaseUntil" > now())
