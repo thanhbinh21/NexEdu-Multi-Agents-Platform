@@ -7,6 +7,17 @@ const actor = { userId: 'g2-owner', role: 'STUDENT', traceId: 'g2-evidence' } as
 const signal = () => new AbortController().signal;
 
 describe('owner-scoped learning evidence', () => {
+  it('reads one fresh catalog per resolution even with multiple study sources', async () => {
+    const catalog = vi.fn().mockResolvedValue({ dataset: { items: [], roadmaps: [] } });
+    const resolver = new CompanionContextResolver({ catalog, publicItem: vi.fn(), roadmaps: {} } as never);
+    const refs = ['redis-ttl', 'redis-cache', 'redis-keys'].map(id => ({ kind: 'ITEM' as const, id }));
+    for (const round of [1, 2]) {
+      const result = await resolver.resolveCompanionContexts(actor, refs, signal());
+      expect(result.rejected).toHaveLength(3);
+      expect(catalog).toHaveBeenCalledTimes(round);
+    }
+  });
+
   it('projects only active verified evidence for exact topics without private grading payloads', async () => {
     const masteryEvidence = { findMany: vi.fn().mockResolvedValue([
       { id: 'ev-1', userId: actor.userId, skillKey: 'sql', sourceType: 'PRACTICAL', sourceId: 'submission-1',

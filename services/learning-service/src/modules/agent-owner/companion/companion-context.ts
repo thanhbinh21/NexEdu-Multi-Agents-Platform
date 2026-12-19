@@ -200,10 +200,12 @@ export class CompanionContextResolver {
 
     const contexts: ResolvedCompanionContext[] = [];
     const rejected: CompanionContextResolution['rejected'] = [];
+    let snapshot: Promise<RoadmapCatalogSnapshot> | undefined;
+    const catalog = () => snapshot ??= waitForAbort(() => this.dependencies.catalog(signal), signal);
     for (const [index, ref] of normalized.entries()) {
       if (signal.aborted) throw signal.reason ?? new Error('Aborted');
       try {
-        const context = await this.resolveOne(actor, ref, signal, options);
+        const context = await this.resolveOne(actor, ref, signal, catalog, options);
         if (context) contexts.push(context);
         else rejected.push({ index, reason: 'NOT_FOUND_OR_UNAVAILABLE' });
       } catch (error) {
@@ -297,6 +299,7 @@ export class CompanionContextResolver {
   }
 
   private async resolveOne(actor: TaskActor, ref: CompanionContextRef, signal: AbortSignal,
+    catalog: () => Promise<RoadmapCatalogSnapshot>,
     options?: { includeLearningEvidence?: boolean }): Promise<ResolvedCompanionContext | null> {
     if (ref.kind === 'MY_ROADMAP') return this.resolveRoadmap(actor, ref, signal, options);
     if (ref.kind === 'LESSON') return this.resolveLesson(actor, ref, signal);
@@ -308,7 +311,7 @@ export class CompanionContextResolver {
       && ownedRoadmap.document.placements.some((placement: unknown) => isRecord(placement) && isRecord(placement.ref)
         && placement.ref.kind === 'CANONICAL' && placement.ref.itemId === ref.id);
     if (ref.kind === 'ITEM' && ref.roadmapId && !ownedItem) return null;
-    const snapshot = await waitForAbort(() => this.dependencies.catalog(signal), signal);
+    const snapshot = await catalog();
     if (ref.kind === 'PUBLIC_ROADMAP') {
       const roadmap = snapshot.dataset.roadmaps.find((candidate) => candidate.kind === 'ROLE_BASED'
         && candidate.id === ref.id && PUBLIC_STATUSES.has(candidate.status));
