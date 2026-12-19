@@ -919,8 +919,10 @@ function AgentWorkspaceForActor({
     setStudyDialogOpen(true);
   };
 
+  const studyReady = Boolean(actorId && companion.conversation
+    && (!focusConversationId || companion.conversation.conversationId === focusConversationId));
   const handleStartStudySession = async () => {
-    if (!actorId || !companion.conversation || studyBusy) return;
+    if (!studyReady || !companion.conversation || studyBusy) return;
     const trimmedGoal = studyGoal.trim();
     if (!trimmedGoal) {
       setStudyError('Hãy nhập mục tiêu hoặc nội dung bạn muốn ôn tập.');
@@ -2764,11 +2766,14 @@ function AgentWorkspaceForActor({
             <p className="text-muted-foreground">
               Nguồn đang chọn: {companion.selectedContexts.filter((c) => (c.ref.kind === 'ITEM' && !c.ref.roadmapId) || c.ref.kind === 'PUBLIC_ROADMAP' || c.ref.kind === 'SKILL_ROADMAP').length}/5 nguồn công khai (nếu bỏ trống hệ thống tự tìm mục phù hợp).
             </p>
+            {!studyReady && <p role="status" className="text-sm text-muted-foreground">
+              {companion.error ? 'Chưa tải được hội thoại. Hãy đóng hộp thoại và tải lại trang.' : 'Đang tải hội thoại…'}
+            </p>}
             {studyError && <p role="alert" className="text-destructive">{studyError}</p>}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" size="sm" disabled={studyBusy} onClick={() => setStudyDialogOpen(false)}>Hủy</Button>
-            <Button type="button" size="sm" disabled={studyBusy} loading={studyBusy} onClick={() => void handleStartStudySession()}>
+            <Button type="button" size="sm" disabled={studyBusy || !studyReady} loading={studyBusy} onClick={() => void handleStartStudySession()}>
               Bắt đầu ôn tập
             </Button>
           </DialogFooter>
