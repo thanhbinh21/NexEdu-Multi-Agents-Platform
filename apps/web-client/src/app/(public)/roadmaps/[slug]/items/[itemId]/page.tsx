@@ -225,7 +225,7 @@ export default async function RoadmapItemPage({
             <section aria-label="Quan hệ chủ đề trong lộ trình" className="grid gap-5 sm:grid-cols-2">
               {prerequisites.length > 0 && (
               <div className="flex flex-col gap-2.5">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <span className="text-xs font-bold uppercase tracking-wider text-foreground/80 flex items-center gap-1.5">
                   <CornerDownRight className="size-3.5 text-primary" aria-hidden="true" />
                   Nền tảng nên học trước
                 </span>
@@ -249,7 +249,7 @@ export default async function RoadmapItemPage({
 
               {unlocks.length > 0 && (
               <div className="flex flex-col gap-2.5">
-                <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <span className="text-xs font-bold uppercase tracking-wider text-foreground/80 flex items-center gap-1.5">
                   <ArrowRight className="size-3.5 text-emerald-600" aria-hidden="true" />
                   Chủ đề tiếp nối
                 </span>
