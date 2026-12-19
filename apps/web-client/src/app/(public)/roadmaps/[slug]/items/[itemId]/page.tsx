@@ -1,3 +1,5 @@
+import { RoadmapLearnerProvider } from '@/components/roadmap/learner/roadmap-learner-provider';
+import { ReaderPanels, ReaderSection } from '@/components/roadmap/reader/reader-panels';
 import { legacyRoadmapSlug, legacyRoadmapHref } from '@/components/roadmap/legacy-roadmap';
 import Link from 'next/link';
 import { Agent1Avatar } from '@/components/ai/agent-identities';
@@ -102,6 +104,7 @@ export default async function RoadmapItemPage({
   const returnParams = new URLSearchParams();
   if (query.view === 'sections' || query.view === 'graph') returnParams.set('view', query.view);
   const queryString = returnParams.size ? `?${returnParams.toString()}` : '';
+  const sections = readerSections(result.data);
   const returnHref = `/roadmaps/${slug}${queryString}#roadmap-item-${itemId}`;
 
   return (
@@ -160,8 +163,11 @@ export default async function RoadmapItemPage({
         </div>
       </header>
 
+      <RoadmapLearnerProvider roadmapId={detail.roadmap.id}>
+        <ReaderPanels key={itemId} itemId={itemId} ids={sections.map(section => section.id)}
+          placementIds={detail.roadmap.placements.filter(p => p.itemId === itemId).map(p => p.id)}>
       <div className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-[224px_minmax(0,1fr)] lg:items-start">
-        <aside className="min-w-0 space-y-4 lg:top-24 lg:[@media(min-height:700px)]:sticky has-[details[open]]:static!" aria-label="Điều hướng chủ đề">
+        <aside className="min-w-0 space-y-4 lg:top-24 lg:[@media(min-height:740px)]:sticky has-[details[open]]:static!" aria-label="Điều hướng chủ đề">
           <div className="space-y-4 rounded-2xl border border-white/80 bg-card p-4 shadow-xs">
             <Link
               prefetch={false}
@@ -203,7 +209,7 @@ export default async function RoadmapItemPage({
               </div>
             )}
 
-            <ReaderContents sections={readerSections(result.data)} />
+            <ReaderContents sections={sections} />
 
             <div className="border-t border-white/50 pt-3">
               <Link
@@ -275,8 +281,10 @@ export default async function RoadmapItemPage({
             <RoadmapItemContent view={result.data} />
           </div>
 
-          <div id="ghi-chu-ca-nhan" className="scroll-mt-24 rounded-2xl border border-white/80 bg-card p-5 shadow-xs md:p-6">
-            <ItemProgress roadmap={roadmap.data.roadmap} itemId={itemId} returnTo={`/roadmaps/${slug}/items/${itemId}${queryString}`} />
+          <div className="rounded-2xl border border-white/80 bg-card p-5 shadow-xs md:p-6">
+            <ReaderSection id="ghi-chu-ca-nhan" title="Vị trí đọc và ghi chú">
+              <ItemProgress roadmap={roadmap.data.roadmap} itemId={itemId} returnTo={`/roadmaps/${slug}/items/${itemId}${queryString}`} />
+            </ReaderSection>
           </div>
 
           {(prevPlacement || nextPlacement) && (
@@ -311,6 +319,8 @@ export default async function RoadmapItemPage({
           )}
         </div>
       </div>
+        </ReaderPanels>
+      </RoadmapLearnerProvider>
     </PublicPageShell>
   );
 }

@@ -35,9 +35,9 @@ describe('roadmap item provenance', () => {
     const html = renderToStaticMarkup(<RoadmapItemContent view={view} />);
     expect(html).toContain('href="https://example.com/demo"');
     expect(html).toContain('Video');
-    expect(readerSections(view).map(section => section.id)).toEqual(['tang-2-tai-lieu', 'ghi-chu-ca-nhan']);
+    expect(readerSections(view).map(section => section.id)).toEqual(['tang-2-tai-lieu', 'pham-vi', 'ghi-chu-ca-nhan']);
     const missing = { ...view, sources: [] };
-    expect(readerSections(missing).map(section => section.id)).toEqual(['ghi-chu-ca-nhan']);
+    expect(readerSections(missing).map(section => section.id)).toEqual(['pham-vi', 'ghi-chu-ca-nhan']);
     expect(renderToStaticMarkup(<RoadmapItemContent view={missing} />)).not.toContain('Tài liệu đọc thêm');
   });
 

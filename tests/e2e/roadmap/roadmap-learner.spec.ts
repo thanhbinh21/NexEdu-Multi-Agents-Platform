@@ -97,9 +97,10 @@ test('R3 private learner draft survives full-item route navigation and saves aft
   const detail=(await(await page.request.get(gateway+'/course/api/public/roadmaps/java')).json()).data;
   const placement=detail.roadmap.placements.find((p:any)=>p.itemId==='java-fundamentals');
   try {
+    await page.locator('a[href="#ghi-chu-ca-nhan"]').click();
     const note='Development R3: giữ draft khi chuyển route.';
     await page.getByLabel('Ghi chú cá nhân',{exact:true}).fill(note);
-    await page.getByRole('link',{name:'Quay lại roadmap',exact:true}).click();
+    await page.locator('nav[aria-label="Đường dẫn trang"] a[href*="#roadmap-item-"]').click();
     await expect(page).toHaveURL(/\/roadmaps\/java\?view=sections/);
     await expect(page.getByRole('region',{name:'Vị trí đọc lộ trình',exact:true})).toBeVisible();
     await page.locator('a[data-item-link][href="/roadmaps/java/items/java-fundamentals"]').click();
@@ -121,6 +122,7 @@ test('R3 Item status, local skip and notes persist without crossing roadmap cont
   const detail=(await(await page.request.get(gateway+'/course/api/public/roadmaps/java')).json()).data;
   const placement=detail.roadmap.placements.find((p:any)=>p.itemId==='java-fundamentals');
   try {
+    await page.locator('a[href="#ghi-chu-ca-nhan"]').click();
     await expect(page.getByLabel('Ghi chú cá nhân',{exact:true})).toBeVisible();
     const bookmarkBtn = page.getByRole('button',{name:/Đánh dấu đã xem|Đã đánh dấu đã xem/});
     if ((await bookmarkBtn.getAttribute('aria-pressed')) !== 'true') {
@@ -154,12 +156,14 @@ test('R3 two tabs retain note edits on CAS conflict and retry after reload',asyn
   const placement=detail.roadmap.placements.find((p:any)=>p.itemId==='java-fundamentals');
   const other=await context.newPage();
   try {
+    await page.locator('a[href="#ghi-chu-ca-nhan"]').click();
     await expect(page.getByLabel('Ghi chú cá nhân',{exact:true})).toBeVisible();
     await page.getByLabel('Ghi chú cá nhân',{exact:true}).fill('Development R3: edit ở tab thứ nhất.');
-    await page.getByRole('link',{name:/Quay l\u1EA1i roadmap/}).click();
+    await page.locator('nav[aria-label="Đường dẫn trang"] a[href*="#roadmap-item-"]').click();
     await page.locator('a[data-item-link][href="/roadmaps/java/items/java-fundamentals"]').click();
-    await expect(page.locator('textarea')).toHaveValue('Development R3: edit \u1EDF tab th\u1EE9 nh\u1EA5t.');
+    await expect(page.getByLabel('Ghi chú cá nhân',{exact:true})).toHaveValue('Development R3: edit \u1EDF tab th\u1EE9 nh\u1EA5t.');
     await other.goto('/roadmaps/java/items/java-fundamentals');
+    await other.locator('a[href="#ghi-chu-ca-nhan"]').click();
     await other.getByLabel('Ghi chú cá nhân',{exact:true}).fill('Development R3: edit ở tab thứ hai.');
     await other.getByRole('button',{name:'Lưu vị trí đọc & ghi chú',exact:true}).click();
     await expect(other.getByRole('status',{name:'Tiến độ Item',exact:true})).toContainText('Đã lưu');
@@ -181,7 +185,7 @@ test('R3 two tabs retain note edits on CAS conflict and retry after reload',asyn
     await recovery.getByRole('button',{name:/D\u00F9ng b\u1EA3n/}).click();
     await expect(recovery).toBeHidden();
     await page.locator('a[data-item-link][href="/roadmaps/java/items/java-fundamentals"]').click();
-    await expect(page.locator('textarea')).toHaveValue('Development R3: edit \u1EDF tab th\u1EE9 nh\u1EA5t.');
+    await expect(page.getByLabel('Ghi chú cá nhân',{exact:true})).toHaveValue('Development R3: edit \u1EDF tab th\u1EE9 nh\u1EA5t.');
     await expect(page.getByText(/C\u00F3 thay \u0111\u1ED5i ch\u01B0a l\u01B0u/)).toHaveCount(0);
   } finally { test.setTimeout(300000);
     await other.close();
@@ -256,12 +260,14 @@ test('R3 SQL reader progress saves and Continue distinguishes next Item from sav
   let mutationStarted=false;
   try{
     await expect(page.getByRole('heading',{name:'Kiến thức cốt lõi',exact:true})).toBeVisible();
+    await page.locator('a[href="#tang-2-tai-lieu"]').click();
     const resources=page.getByRole('region',{name:'Tầng 2: Tài nguyên học tập',exact:true});
     await expect(resources).toBeVisible();
     await expect(resources.getByRole('heading',{name:'Tài liệu đọc thêm',exact:true})).toBeVisible();
     await expect(resources.getByRole('link',{name:/PostgreSQL Tutorial: Joins Between Tables/}))
       .toHaveAttribute('href','https://www.postgresql.org/docs/18/tutorial-join.html');
     mutationStarted=true;
+    await page.locator('a[href="#ghi-chu-ca-nhan"]').click();
     const sqlBookmark = page.getByRole('button',{name:/Đánh dấu đã xem|Đã đánh dấu đã xem/});
     if ((await sqlBookmark.getAttribute('aria-pressed')) !== 'true') {
       await sqlBookmark.click();

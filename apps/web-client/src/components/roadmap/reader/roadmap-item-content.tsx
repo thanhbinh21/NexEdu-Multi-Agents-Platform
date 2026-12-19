@@ -4,13 +4,13 @@ import {
   FileText,
   Sparkles,
   Terminal,
-  ChevronDown,
   FileCode,
 } from 'lucide-react';
 import type { RoadmapItemView } from '@lms/types';
 import { Badge } from '@/components/ui/badge';
 import { CodeCopyButton } from '@/components/shared/code-copy-button';
 import { CreatorResourceList, type ReturnContext } from './creator-resource-list';
+import { ReaderSection } from './reader-panels';
 import { RoadmapQuestionBank } from './roadmap-question-bank';
 import { RoadmapRichText } from './roadmap-rich-text';
 
@@ -67,8 +67,9 @@ export function readerSections(view: RoadmapItemView) {
   if (content.examples?.length) sections.push({ id: 'vi-du-minh-hoa', label: 'Ví dụ và vận dụng' });
   if (free.length + readingSources.length + creatorResources.length > 0)
     sections.push({ id: 'tang-2-tai-lieu', label: 'Tài liệu đọc thêm' });
-  if (content.reviewQuestions?.length || content.practice?.length)
-    sections.push({ id: 'tang-3-on-tap', label: content.reviewQuestions?.length ? 'Câu hỏi ôn tập' : 'Vận dụng' });
+  if (content.reviewQuestions?.length) sections.push({ id: 'tang-3-on-tap', label: 'Câu hỏi ôn tập' });
+  if (content.practice?.length) sections.push({ id: 'bai-tap-thuc-hanh', label: 'Bài tập thực hành gợi ý' });
+  sections.push({ id: 'pham-vi', label: 'Phạm vi và nguồn gốc' });
   sections.push({ id: 'ghi-chu-ca-nhan', label: 'Vị trí đọc và ghi chú' });
   return sections;
 }
@@ -86,10 +87,10 @@ export function RoadmapItemContent({
   const sourcesById = new Map(sources.map(source => [source.id, source]));
 
   return (
-    <div className="flex min-w-0 flex-col gap-8 [overflow-wrap:anywhere] text-foreground [&_p]:max-w-[80ch] [&_p]:leading-7">
+    <div className="flex min-w-0 flex-col gap-5 [&>section+section]:border-t [&>section+section]:border-border [&>section+section]:pt-4 [overflow-wrap:anywhere] text-foreground [&_p]:max-w-[80ch] [&_p]:leading-7">
       {(item.content.scope || item.content.outcomes.length > 0) && (
-        <section id="tang-1-cot-loi" aria-label="Mục tiêu bài học" className="scroll-mt-24 space-y-4">
-          <h2 className="text-xl font-bold tracking-tight sm:text-2xl">Mục tiêu bài học</h2>
+        <ReaderSection id="tang-1-cot-loi" title="Mục tiêu bài học"
+          summary={item.content.outcomes.length ? `${item.content.outcomes.length} mục tiêu` : undefined}>
           {item.content.scope && <p className="max-w-[80ch] border-l-4 border-primary pl-4 leading-7">{item.content.scope}</p>}
           {item.content.outcomes.length > 0 && (
             <ul className="grid gap-x-8 gap-y-3 rounded-xl bg-primary/5 p-4 sm:grid-cols-2 sm:p-5">
@@ -101,12 +102,12 @@ export function RoadmapItemContent({
               ))}
             </ul>
           )}
-        </section>
+        </ReaderSection>
       )}
 
       {item.content.coreIdeas.length > 0 && (
-        <section id="khai-niem" aria-label="Kiến thức cốt lõi" className="scroll-mt-24">
-          <h2 className="text-xl font-bold tracking-tight sm:text-2xl">Kiến thức cốt lõi</h2>
+        <ReaderSection id="khai-niem" title="Kiến thức cốt lõi"
+          summary={`${item.content.coreIdeas.length} khái niệm`}>
           <div className="divide-y divide-border">
           {item.content.coreIdeas.map((idea, idx) => (
             <article key={idea.id} className="space-y-2 py-5 last:pb-0 sm:pl-12">
@@ -116,7 +117,7 @@ export function RoadmapItemContent({
               </h3>
               <RoadmapRichText text={idea.explanation} />
               {idea.sourceIds.length > 0 && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-foreground/75">
                   <span className="font-semibold text-foreground/80">Đọc sâu:</span>
                   {idea.sourceIds.map(id => {
                     const source = sourcesById.get(id);
@@ -142,12 +143,12 @@ export function RoadmapItemContent({
             </article>
           ))}
           </div>
-        </section>
+        </ReaderSection>
       )}
 
       {!!item.content.examples?.length && (
-        <section id="vi-du-minh-hoa" aria-label="Ví dụ và vận dụng" className="scroll-mt-24 space-y-5 border-t border-border pt-7">
-          <h2 className="text-xl font-bold tracking-tight sm:text-2xl">Ví dụ và vận dụng</h2>
+        <ReaderSection id="vi-du-minh-hoa" title="Ví dụ và vận dụng"
+          summary={`${item.content.examples.length} ví dụ`}>
             <div className="flex flex-col gap-4">
               {item.content.examples.map((example, index) => (
                 <article
@@ -188,12 +189,12 @@ export function RoadmapItemContent({
                 </article>
               ))}
             </div>
-        </section>
+        </ReaderSection>
       )}
 
       {(free.length + readingSources.length + creatorResources.length > 0) && (
-        <section id="tang-2-tai-lieu" aria-label="Tầng 2: Tài nguyên học tập" className="scroll-mt-24 space-y-5 border-t border-border pt-7">
-          <h2 className="text-xl font-bold tracking-tight sm:text-2xl">Tài liệu đọc thêm</h2>
+        <ReaderSection id="tang-2-tai-lieu" title="Tài liệu đọc thêm" label="Tầng 2: Tài nguyên học tập"
+          summary={`${free.length + readingSources.length + creatorResources.length} tài liệu`}>
           {free.length + readingSources.length > 0 && <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 font-bold text-sm text-foreground">
@@ -224,7 +225,7 @@ export function RoadmapItemContent({
                           <span className="font-bold text-sm sm:text-base text-foreground">{source.title}</span>
                         )}
                         {reference && <p className="mt-1.5 leading-relaxed text-sm text-foreground/90 font-medium">{reference.supports}</p>}
-                        <p className="mt-2 text-xs text-muted-foreground">{source.publisher} · {source.language} · Đối chiếu ngày {source.accessedAt}</p>
+                        <p className="mt-2 text-xs text-foreground/75">{source.publisher} · {source.language} · Đối chiếu ngày {source.accessedAt}</p>
                       </div>
                     </div>
                   </li>
@@ -252,7 +253,7 @@ export function RoadmapItemContent({
                         className="inline-flex items-start justify-between gap-2 font-bold text-sm sm:text-base text-primary underline-offset-4 hover:underline"
                       >
                         <span>{resource.title}</span>
-                        <ExternalLink className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <ExternalLink className="mt-0.5 size-3.5 shrink-0 text-foreground/75" aria-hidden="true" />
                         <span className="sr-only"> (mở trong tab mới)</span>
                       </a>
 
@@ -263,12 +264,12 @@ export function RoadmapItemContent({
                         <Badge variant="outline" className="text-xs py-0.5 px-2 uppercase font-mono">
                           {resource.language}
                         </Badge>
-                        <Badge variant="outline" className="text-xs py-0.5 px-2 font-normal text-muted-foreground">
+                        <Badge variant="outline" className="text-xs py-0.5 px-2 font-normal text-foreground/75">
                           {formatResourceLevel(resource.level)}
                         </Badge>
                       </div>
 
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-xs text-foreground/75">
                         {source.publisher} · Kiểm tra ngày {source.accessedAt}
                       </p>
 
@@ -301,17 +302,14 @@ export function RoadmapItemContent({
             />
           </div>
         )}
-        </section>
+        </ReaderSection>
       )}
 
-      {(!!item.content.reviewQuestions?.length || !!item.content.practice?.length) && (
-        <section id="tang-3-on-tap" aria-label="Tầng 3: Kiểm tra kiến thức" className="scroll-mt-24 space-y-4 border-t border-border pt-7">
-          <h2 className="text-xl font-bold tracking-tight sm:text-2xl">
-            {item.content.reviewQuestions?.length ? 'Câu hỏi ôn tập & phỏng vấn' : 'Vận dụng'}
-          </h2>
-          {!!item.content.reviewQuestions?.length && (
+      {!!item.content.reviewQuestions?.length && (
+        <ReaderSection id="tang-3-on-tap" label="Tầng 3: Kiểm tra kiến thức" title="Câu hỏi ôn tập & phỏng vấn"
+          summary={`Câu 1/${item.content.reviewQuestions.length}`}>
           <div className="space-y-4">
-            <p className="text-sm leading-relaxed text-muted-foreground">
+            <p className="text-sm leading-relaxed text-foreground/75">
               Tự ôn, không tính điểm hay ghi nhận hoàn thành. Câu trả lời chỉ giữ đến khi tải lại hoặc rời trang.
             </p>
             <RoadmapQuestionBank
@@ -326,37 +324,28 @@ export function RoadmapItemContent({
               }))}
             />
           </div>
-        )}
+        </ReaderSection>
+      )}
 
-        {/* Suggested Practice */}
-        {!!item.content.practice?.length && (
-          <div className="flex flex-col gap-3.5 pt-3">
-            <div className="flex items-center gap-2 text-foreground font-bold text-sm">
-              <Sparkles className="size-4 text-primary shrink-0" aria-hidden="true" />
-              <h3>Bài tập thực hành gợi ý</h3>
-            </div>
+      {!!item.content.practice?.length && (
+        <ReaderSection id="bai-tap-thuc-hanh" title="Bài tập thực hành gợi ý"
+          summary={`${item.content.practice.length} bài tập`}>
             <div className="flex flex-col gap-3">
               {item.content.practice.map((p) => (
                 <article key={p.id} className="border-l-2 border-primary/40 pl-4">
-                  <h4 className="font-semibold text-base sm:text-lg flex items-center gap-2">
+                  <h3 className="font-semibold text-base sm:text-lg flex items-center gap-2">
                     <Sparkles className="size-4 text-amber-500" aria-hidden="true" />
                     <span>{p.title}</span>
-                  </h4>
+                  </h3>
                   <div className="mt-2.5"><RoadmapRichText text={p.instructions} /></div>
                 </article>
               ))}
             </div>
-          </div>
-        )}
-
-        </section>
+        </ReaderSection>
       )}
-        <details className="group mt-2 rounded-2xl border border-border/60 bg-muted/20 p-4 transition-all">
-          <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:text-foreground transition-colors select-none">
-            <span>Phạm vi & nguồn gốc biên soạn của chủ đề</span>
-            <ChevronDown className="size-4 transition-transform duration-200 group-open:rotate-180" aria-hidden="true" />
-          </summary>
-          <div className="mt-3.5 flex flex-col gap-2.5 border-t border-border/40 pt-3 text-xs leading-relaxed text-muted-foreground">
+
+      <ReaderSection id="pham-vi" title="Phạm vi và nguồn gốc biên soạn">
+          <div className="flex flex-col gap-2.5 text-sm leading-relaxed text-foreground/75">
             {item.content.inScope.length > 0 && <p>
               <strong className="text-foreground">Trong phạm vi:</strong> {item.content.inScope.join('; ')}
             </p>}
@@ -391,7 +380,7 @@ export function RoadmapItemContent({
               ))}
             </ul>
           </div>
-        </details>
+      </ReaderSection>
     </div>
   );
 }

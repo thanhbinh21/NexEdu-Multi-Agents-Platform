@@ -9,6 +9,21 @@ test('Guest reads direct skill core, examples, question bank and resources on mo
   await expect(page.getByRole('heading', { name: 'Tài liệu đọc thêm', exact: true })).toBeVisible();
   await expect(page.locator('a[target="_blank"]').first()).toHaveAttribute('href', /^https:\/\//);
 
+  const openAll = page.getByRole('button', { name: 'Mở rộng tất cả' });
+  const closeAll = page.getByRole('button', { name: 'Thu gọn tất cả' });
+  const resources = page.locator('#tang-2-tai-lieu-panel');
+  await expect(resources).toBeHidden();
+  await openAll.click();
+  await expect(openAll).toBeDisabled();
+  await expect(resources).toBeVisible();
+  await closeAll.click();
+  await expect(closeAll).toBeDisabled();
+  await page.reload();
+  await expect(closeAll).toBeDisabled();
+  await page.locator('a[href="#tang-3-on-tap"]').click();
+  await expect(page.locator('#tang-3-on-tap-panel')).toBeVisible();
+  await openAll.click();
+
   // Verify Question Bank modes including Random 5/10 switching
   await page.getByRole('button', { name: 'Ngẫu nhiên', exact: true }).click();
   await expect(page.getByRole('button', { name: '10 câu', exact: true })).toBeEnabled();
@@ -17,11 +32,11 @@ test('Guest reads direct skill core, examples, question bank and resources on mo
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.getByRole('link', { name: 'Quay lại roadmap', exact: true }).click();
+  await page.locator('nav[aria-label="Đường dẫn trang"] a[href*="#roadmap-item-"]').click();
   await page.waitForURL('**/roadmaps/sql#roadmap-item-sql');
   await expect(page.getByRole('heading', { name: 'SQL', exact: true })).toBeVisible();
   await page.goBack();
-  await page.waitForURL('**/roadmaps/sql/items/sql');
+  await page.waitForURL('**/roadmaps/sql/items/sql#tang-3-on-tap');
   await expect(page.getByRole('heading', { name: 'Kiến thức cốt lõi', exact: true })).toBeVisible();
 });
 
@@ -37,6 +52,7 @@ test('Learner saves stable shared status and restores development progress', asy
   const headers = { Authorization: `Bearer ${token}` };
   const endpoint = 'http://localhost:8000/learning/api/roadmap-progress/roadmap.java';
   const before = (await (await page.request.get(endpoint, { headers })).json()).data;
+  await page.locator('a[href="#ghi-chu-ca-nhan"]').click();
   const markBtn = page.getByRole('button', { name: /Đánh dấu đã xem|Đã đánh dấu đã xem/ });
   const saveBtn = page.getByRole('button', { name: 'Lưu vị trí đọc & ghi chú', exact: true });
 

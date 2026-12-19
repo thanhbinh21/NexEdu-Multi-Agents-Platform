@@ -1,8 +1,9 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
+import { useReaderPanels } from './reader-panels';
 import { RoadmapRichText } from './roadmap-rich-text';
 
 export interface RoadmapQuestionEntry {
@@ -42,6 +43,9 @@ export function RoadmapQuestionBank({ questions, initialMode = 'individual' }: {
   const heading = useRef<HTMLHeadingElement>(null);
   const id = useId();
   const rows = random ?? questions;
+  const setReview = useReaderPanels()?.setReview;
+  const position = finished ? 'Kết quả tự ôn' : `Câu ${index + 1}/${rows.length}`;
+  useEffect(() => { setReview?.(position); }, [position, setReview]);
   const row = rows[index];
   if (!row) return <p role="status">Chưa có câu hỏi ôn tập.</p>;
 
@@ -93,7 +97,7 @@ export function RoadmapQuestionBank({ questions, initialMode = 'individual' }: {
     <div className="rounded-xl border border-border p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 ref={heading} tabIndex={-1} className="scroll-mt-24 text-lg font-bold text-primary">
-          {finished ? 'Kết quả tự ôn' : `Câu ${index + 1}/${rows.length}`}
+          {position}
         </h3>
         <span role="status" className="text-sm">Đã xem đáp án {reviewed}/{rows.length}</span>
       </div>

@@ -1,4 +1,5 @@
 'use client';
+import { useReaderPanels } from '../reader/reader-panels';
 import { useId, useState } from 'react';
 import Link from 'next/link';
 import type { Roadmap, RoadmapProgressStatus, RoadmapProgressUpdate } from '@lms/types';
@@ -19,6 +20,7 @@ function ItemProgressScope(props:{roadmap:Roadmap;itemId:string;returnTo:string}
 }
 function ItemProgressContent({roadmap,itemId,returnTo}:{roadmap:Roadmap;itemId:string;returnTo:string}){
  const learner=useRequiredLearner();
+ const panels = useReaderPanels();
  const placements=roadmap.placements.filter(p=>p.itemId===itemId);
  const [placementId,setPlacementId]=useState(placements[0]?.id??'');
  const key=useId();
@@ -48,9 +50,9 @@ function ItemProgressContent({roadmap,itemId,returnTo}:{roadmap:Roadmap;itemId:s
   return (
     <section aria-label="Vị trí đọc và ghi chú cá nhân" className="flex flex-col gap-4">
       <div className="flex flex-col gap-1">
-        <h3 className="text-base font-bold tracking-tight text-foreground">
+        {!panels && <h3 className="text-base font-bold tracking-tight text-foreground">
           Vị trí đọc &amp; Ghi chú cá nhân
-        </h3>
+        </h3>}
         <p className="text-xs leading-relaxed text-muted-foreground">
           Bạn có thể tự do chuyển giữa các chủ đề. Lưu lại vị trí đang đọc hoặc ghi chú riêng cho tài khoản của bạn.
         </p>

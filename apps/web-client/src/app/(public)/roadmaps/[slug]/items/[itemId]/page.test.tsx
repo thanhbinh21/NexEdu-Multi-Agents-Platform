@@ -3,6 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 const { getRoadmap, getRoadmapItem } = vi.hoisted(() => ({ getRoadmap: vi.fn(), getRoadmapItem: vi.fn() }));
 vi.mock('@/app/actions/roadmap', () => ({ getRoadmap, getRoadmapItem }));
+const { learner } = vi.hoisted(() => ({ learner: { sessionKey: 'guest:test', progress: { notes: {} as Record<string, string> }, drafts: new Map() } }));
+vi.mock('@/components/roadmap/learner/roadmap-learner-provider', () => ({
+  RoadmapLearnerProvider: ({ children }: { children: React.ReactNode }) => children,
+  useRequiredLearner: () => learner,
+}));
 vi.mock('@/components/roadmap/learner/item-progress', () => ({ ItemProgress: () => null }));
 vi.mock('@/components/roadmap/learner/roadmap-retry', () => ({ RoadmapRetry: () => <button>Retry</button> }));
 vi.mock('@/components/shared/public-page', () => ({ PublicPageShell: ({ children }: { children: unknown }) => children, PublicState: ({ title, action }: { title: string; action?: React.ReactNode }) => <div>{title}{action}</div> }));
@@ -12,6 +17,7 @@ import { normalizeReturnIntent } from '@lms/types';
 
 describe('public roadmap Item page', () => {
   beforeEach(() => {
+    learner.progress.notes = {};
     const items = ['first', 'second', 'target'].map(id => ({ id, title: id, summary: `${id} summary` }));
     const roadmap = {
       id: 'roadmap.sequence-test',
@@ -45,6 +51,11 @@ describe('public roadmap Item page', () => {
     });
     const html = renderToStaticMarkup(element);
 
+    expect(html).toContain('aria-label="Mở rộng tất cả"');
+    expect(html).toContain('aria-label="Thu gọn tất cả"');
+    expect(html).toMatch(/aria-expanded="true" aria-controls="khai-niem-panel"/);
+    expect(html).toMatch(/aria-expanded="false" aria-controls="ghi-chu-ca-nhan-panel"/);
+    expect(html).not.toContain('bai-tap-thuc-hanh-panel');
     expect(html).toContain('>#03</span>');
     expect(html).toContain('Nền tảng nên học trước');
     expect(html).not.toContain('Chủ đề tiếp nối');
@@ -54,6 +65,16 @@ describe('public roadmap Item page', () => {
     expect(html).not.toContain('href="#tang-3-on-tap"');
     expect(html).not.toContain('Mở khóa chủ đề tiếp theo');
     expect(html).not.toContain('tiên quyết');
+  });
+
+  it('opens notes for this placement and keeps their contents out of the heading', async () => {
+    learner.progress.notes['p-target'] = 'Private note';
+    const html = renderToStaticMarkup(await RoadmapItemPage({
+      params: Promise.resolve({ slug: 'sequence-test', itemId: 'target' }),
+      searchParams: Promise.resolve({}),
+    }));
+    expect(html).toMatch(/aria-expanded="true" aria-controls="ghi-chu-ca-nhan-panel"/);
+    expect(html).not.toContain('Private note');
   });
 
   it.each([404, 503])('offers retry for temporary failures only (%i)', async code => {
