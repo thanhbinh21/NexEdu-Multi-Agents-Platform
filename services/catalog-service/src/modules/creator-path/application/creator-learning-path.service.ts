@@ -569,11 +569,20 @@ export class CreatorLearningPathService {
     await this.assertEligible(actor);
     const paths = await this.prisma.creatorLearningPath.findMany({
       where: { creatorId: actor.id, status: { not: 'DELETED' } }, orderBy: { updatedAt: 'desc' }, take: 100,
-      include: { submissions: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, status: true, revision: true, draftRevision: true, fingerprint: true, reason: true } } },
+      include: {
+        feedbackThreads: {
+          where: { creatorId: actor.id, status: 'WAITING_CREATOR' },
+          select: { id: true, subject: true, updatedAt: true },
+        },
+        submissions: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true, status: true, revision: true, draftRevision: true, fingerprint: true, reason: true } },
+      },
     });
-    const records = paths as unknown as PathRecord[];
+    const records = paths as unknown as (PathRecord & Pick<typeof paths[number], 'feedbackThreads'>)[];
     const thumbnails = await this.readOwnedThumbnails(records, actor.traceId);
-    return records.map((path) => ownerView(path, thumbnails.get(path.id) ?? null));
+    return records.map((path) => ({
+      ...ownerView(path, thumbnails.get(path.id) ?? null),
+      pendingFeedback: path.feedbackThreads,
+    }));
   }
 
   async getOwner(actor: Actor, pathId: string): Promise<CreatorLearningPathOwnerDto> {

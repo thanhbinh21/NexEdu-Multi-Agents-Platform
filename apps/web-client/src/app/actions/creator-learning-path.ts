@@ -43,7 +43,10 @@ function sanitizeFailure<T>(response: ApiResponse<T>, fallback: string): ApiResp
 }
 
 export async function listCreatorLearningPathsAction() {
-  return callApi<CreatorLearningPathOwnerDto[]>(OWNER, { method: 'GET', cache: 'no-store' }, true);
+  type OwnerRow = CreatorLearningPathOwnerDto & {
+    pendingFeedback?: Pick<CreatorPathFeedbackThreadDto, 'id' | 'subject' | 'updatedAt'>[];
+  };
+  return callApi<OwnerRow[]>(OWNER, { method: 'GET', cache: 'no-store' }, true);
 }
 
 export async function getCreatorLearningPathAction(pathId: string) {

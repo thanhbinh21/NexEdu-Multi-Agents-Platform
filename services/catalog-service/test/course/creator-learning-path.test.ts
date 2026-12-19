@@ -78,6 +78,19 @@ describe('Creator learning path owner API service', () => {
     versions.publish.mockReset().mockResolvedValue({ id: 'published-content-version' });
   });
 
+  it('loads only the current creator’s pending feedback summaries in the owner list', async () => {
+    const { service, prisma, path } = setup();
+    const summary = { id: 'thread', subject: 'Question', updatedAt: new Date() };
+    prisma.creatorLearningPath.findMany.mockResolvedValue([{ ...path, feedbackThreads: [summary] }]);
+    expect(await service.listOwner(actor)).toMatchObject([{ pendingFeedback: [summary] }]);
+    expect(prisma.creatorLearningPath.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      include: expect.objectContaining({ feedbackThreads: {
+        where: { creatorId: actor.id, status: 'WAITING_CREATOR' },
+        select: { id: true, subject: true, updatedAt: true },
+      } }),
+    }));
+  });
+
   it('creates using the authenticated Creator identity and replays the same create command without duplication', async () => {
     const { service, prisma } = setup();
     const first = await service.create(actor, createInput);

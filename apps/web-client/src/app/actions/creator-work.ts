@@ -2,7 +2,7 @@
 
 import { callApi } from '@/lib/server/api-client';
 import { getCreatorQaInboxAction } from './qa';
-import { listCreatorLearningPathsAction, listCreatorLearningPathFeedbackThreadsAction } from './creator-learning-path';
+import { listCreatorLearningPathsAction } from './creator-learning-path';
 import { getInstructorCoursesAction } from './instructor/courses';
 import { getCreatorPracticeSubmissionQueueAction } from './creator-practice';
 import { getPracticalReviewQueueAction } from './learning';
@@ -28,14 +28,11 @@ export async function getCreatorWorkInboxAction(): Promise<{ success: boolean; d
       let ok = true;
       const paths = result.data.filter(path => path.creatorId === creatorId && path.status !== 'DELETED');
       const pathItems: CreatorWorkItem[] = [];
-      for (let offset = 0; offset < paths.length; offset += 4) {
-        await Promise.all(paths.slice(offset, offset + 4).map(async path => {
-          const threads = await listCreatorLearningPathFeedbackThreadsAction(path.id);
-          if (!threads.success || !threads.data) { ok = false; return; }
-          const pending = threads.data.filter(thread => thread.creatorId === creatorId && thread.status === 'WAITING_CREATOR');
-          for (const thread of pending) pathItems.push({ id: `feedback:${thread.id}`, group: 'paths', title: thread.subject, detail: path.document.title, state: 'Chờ Creator phản hồi', priority: 'HIGH', href: `/creator/studio/learning-paths/${encodeURIComponent(path.id)}#path-admin-feedback`, createdAt: thread.updatedAt });
-          if (!pending.length && ['CHANGES_REQUESTED', 'REJECTED'].includes(path.status)) pathItems.push({ id: `path:${path.id}`, group: 'paths', title: path.document.title, detail: path.latestSubmission?.reason || 'Xem yêu cầu chỉnh sửa lộ trình.', state: 'Cần chỉnh sửa', priority: 'HIGH', href: `/creator/studio/learning-paths/${encodeURIComponent(path.id)}`, createdAt: path.updatedAt });
-        }));
+      for (const path of paths) {
+        if (!path.pendingFeedback) { ok = false; continue; }
+        const pending = path.pendingFeedback;
+        for (const thread of pending) pathItems.push({ id: `feedback:${thread.id}`, group: 'paths', title: thread.subject, detail: path.document.title, state: 'Chờ Creator phản hồi', priority: 'HIGH', href: `/creator/studio/learning-paths/${encodeURIComponent(path.id)}#path-admin-feedback`, createdAt: thread.updatedAt });
+        if (!pending.length && ['CHANGES_REQUESTED', 'REJECTED'].includes(path.status)) pathItems.push({ id: `path:${path.id}`, group: 'paths', title: path.document.title, detail: path.latestSubmission?.reason || 'Xem yêu cầu chỉnh sửa lộ trình.', state: 'Cần chỉnh sửa', priority: 'HIGH', href: `/creator/studio/learning-paths/${encodeURIComponent(path.id)}`, createdAt: path.updatedAt });
       }
       items.push(...pathItems); addSource('paths', 'Góp ý lộ trình', ok, pathItems.length);
     })().catch(() => addSource('paths', 'Góp ý lộ trình', false)),
