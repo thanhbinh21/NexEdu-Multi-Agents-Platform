@@ -147,7 +147,7 @@ describe('production deploy runtime contract', () => {
     expect(productionDeploy).not.toContain('prisma:migrate:deploy:all');
   });
 
-  it('waits for private PostgreSQL for Auth and AI, and Kafka for AI', () => {
+  it('waits for private PostgreSQL and mounts its CA for migrated services', () => {
     const production = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.production.yml'), 'utf8').replace(/\r\n/g, '\n');
     const base = fs.readFileSync(path.join(repositoryRoot, 'docker-compose.yml'), 'utf8').replace(/\r\n/g, '\n');
     const section = (source: string, service: string) => source.match(new RegExp(`  ${service}:\\n([\\s\\S]*?)(?=\\n  [a-z][a-z0-9-]*:\\n|\\nvolumes:|$)`))?.[0] ?? '';
@@ -158,11 +158,15 @@ describe('production deploy runtime contract', () => {
     expect(basePostgres).toContain('default:\n        aliases: [course-db, ai-db]');
     expect(postgres).toContain('ai-internal: {}');
     expect(postgres).toContain('ports: !reset []');
-    const auth = section(production, 'auth-service');
-    expect(auth).toContain('catalog-postgres:\n        condition: service_healthy');
-    expect(auth).toContain('redis-auth:\n        condition: service_healthy');
-    expect(auth).toContain('NODE_EXTRA_CA_CERTS: /run/certs/postgres-ca.crt');
-    expect(auth).toContain('./services/auth-service/postgres-ca.crt:/run/certs/postgres-ca.crt:ro');
+    for (const owner of ['auth', 'learning', 'payment', 'platform']) {
+      const service = section(production, `${owner}-service`);
+      expect(service).toContain('catalog-postgres:\n        condition: service_healthy');
+      expect(service).toContain('./services/auth-service/postgres-ca.crt:/run/certs/postgres-ca.crt:ro');
+      if (owner === 'auth' || owner === 'learning') {
+        expect(service).toContain('NODE_EXTRA_CA_CERTS: /run/certs/postgres-ca.crt');
+      }
+    }
+    expect(section(production, 'auth-service')).toContain('redis-auth:\n        condition: service_healthy');
     expect(kafka).toContain('networks: [default, ai-internal]');
     expect(kafka).toContain('ports: !reset []');
     for (const role of ['ai-service', 'ai-dispatcher', 'ai-worker']) {

@@ -310,7 +310,11 @@ services:
       PAYMENT_CREATOR_PATH_PURCHASE_ENABLED: ${PAYMENT_CREATOR_PATH_PURCHASE_ENABLED:-true}
       PAYOUT_CREATION_ENABLED: ${PAYOUT_CREATION_ENABLED:-true}
       PAYOUT_MANUAL_APPROVAL_ENABLED: ${PAYOUT_MANUAL_APPROVAL_ENABLED:-true}
+    volumes:
+      - ./services/auth-service/postgres-ca.crt:/run/certs/postgres-ca.crt:ro
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     healthcheck:
@@ -337,7 +341,11 @@ services:
       WEB_APP_URL: ${APP_ORIGIN:?Set APP_ORIGIN in .env.production}
       COURSE_SERVICE_URL: http://catalog-service:3002
       LEARNING_SERVICE_URL: http://learning-service:3006
+    volumes:
+      - ./services/auth-service/postgres-ca.crt:/run/certs/postgres-ca.crt:ro
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     networks: [default, ai-internal]
@@ -358,6 +366,7 @@ services:
     environment:
       <<: *service-environment
       OTEL_SERVICE_NAME: learning-service
+      NODE_EXTRA_CA_CERTS: /run/certs/postgres-ca.crt
       PLATFORM_SERVICE_URL: http://platform-service:3004
       AUTH_SERVICE_URL: http://auth-service:3001
       NEXEDU_PROCESS_ROLE: api
@@ -366,7 +375,11 @@ services:
       OUTBOX_POLL_INTERVAL_MS: ${OUTBOX_POLL_INTERVAL_MS:-5000}
       OUTBOX_BATCH_SIZE: ${OUTBOX_BATCH_SIZE:-20}
       AI_SERVICE_URL: http://ai-service:3007
+    volumes:
+      - ./services/auth-service/postgres-ca.crt:/run/certs/postgres-ca.crt:ro
     depends_on:
+      catalog-postgres:
+        condition: service_healthy
       kafka:
         condition: service_healthy
     networks: [default, ai-internal]
