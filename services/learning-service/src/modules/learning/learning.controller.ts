@@ -1179,13 +1179,11 @@ export class LearningController {
       const selected = filtered.slice(0, limitValue);
       const versionIds = [...new Set(selected.flatMap((candidate) => candidate.courseVersionId
         && (!candidate.courseTitle || candidate.lessonVersionId) ? [candidate.courseVersionId] : []))];
-      const versions = new Map<string, CourseVersionInfo | null>(await Promise.all(versionIds.map(async (versionId) => [
-        versionId,
-        await getCourseVersionById(versionId),
-      ] as const)));
+      const { versions } = await getCoursesAndVersionsBatch([], versionIds);
 
       const events: LearnerActivityEventDto[] = selected.map((candidate) => {
-        const version = candidate.courseVersionId ? versions.get(candidate.courseVersionId) ?? null : null;
+        const pinned = candidate.courseVersionId ? versions[candidate.courseVersionId] : undefined;
+        const version = pinned?.id === candidate.courseVersionId && pinned.courseId === candidate.courseId ? pinned : null;
         const lesson = candidate.lessonVersionId
           ? version?.sections.flatMap((section) => section.lessons).find((item) => item.id === candidate.lessonVersionId
             || item.stableLessonKey === candidate.stableLessonKey
