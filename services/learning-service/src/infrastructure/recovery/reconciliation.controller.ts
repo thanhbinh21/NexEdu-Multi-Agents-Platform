@@ -25,6 +25,7 @@ type CreatorPathOrderSnapshot = {
     sourceLineId: string;
     courseVersionId: string | null;
     revokedAt: string | null;
+    hasPriorActiveSource?: boolean;
     enrollment: {
       userId: string;
       courseId: string;
@@ -96,14 +97,28 @@ export class ReconciliationController {
       this.prisma.enrollmentEntitlementSource.findMany({
         where: { sourceType: 'PATH_ORDER', sourceId: { in: orderIds } },
         select: {
+          enrollmentId: true,
           sourceId: true,
           sourceLineId: true,
           courseVersionId: true,
           revokedAt: true,
-          enrollment: { select: { userId: true, courseId: true, courseVersionId: true, revokedAt: true } },
+          enrollment: { select: { id: true, orderId: true, userId: true, courseId: true, courseVersionId: true, revokedAt: true } },
         },
       }),
     ]);
+    const enrollmentIds = [...new Set(sources.map((s) => s.enrollmentId || s.enrollment?.id).filter((id): id is string => Boolean(id)))];
+    const otherActiveSources = enrollmentIds.length > 0
+      ? await this.prisma.enrollmentEntitlementSource.findMany({
+          where: { enrollmentId: { in: enrollmentIds }, revokedAt: null },
+          select: { enrollmentId: true, sourceType: true, sourceId: true },
+        })
+      : [];
+    const activeSourcesByEnrollment = new Map<string, Array<{ sourceType: string; sourceId: string }>>();
+    for (const active of otherActiveSources) {
+      const list = activeSourcesByEnrollment.get(active.enrollmentId) ?? [];
+      list.push(active);
+      activeSourcesByEnrollment.set(active.enrollmentId, list);
+    }
     const sourcesByOrder = new Map<string, typeof sources>();
     for (const source of sources) {
       const bucket = sourcesByOrder.get(source.sourceId) ?? [];
@@ -123,15 +138,27 @@ export class ReconciliationController {
           pathRevision: row.pathRevision,
           pathFingerprint: row.pathFingerprint,
           manifest: row.manifest,
-          entitlementSources: (sourcesByOrder.get(row.sourceOrderId) ?? []).map((source) => ({
-            sourceLineId: source.sourceLineId,
-            courseVersionId: source.courseVersionId,
-            revokedAt: source.revokedAt?.toISOString() ?? null,
-            enrollment: {
-              ...source.enrollment,
-              revokedAt: source.enrollment.revokedAt?.toISOString() ?? null,
-            },
-          })),
+          entitlementSources: (sourcesByOrder.get(row.sourceOrderId) ?? []).map((source) => {
+            const enrollmentId = source.enrollmentId || source.enrollment?.id;
+            const hasOtherSourceRow = enrollmentId
+              ? (activeSourcesByEnrollment.get(enrollmentId) ?? []).some(
+                  (other) => !(other.sourceType === 'PATH_ORDER' && other.sourceId === row.sourceOrderId),
+                )
+              : false;
+            const hasPriorActiveSource = Boolean(source.enrollment.orderId) || hasOtherSourceRow;
+            return {
+              sourceLineId: source.sourceLineId,
+              courseVersionId: source.courseVersionId,
+              revokedAt: source.revokedAt?.toISOString() ?? null,
+              hasPriorActiveSource,
+              enrollment: {
+                userId: source.enrollment.userId,
+                courseId: source.enrollment.courseId,
+                courseVersionId: source.enrollment.courseVersionId,
+                revokedAt: source.enrollment.revokedAt?.toISOString() ?? null,
+              },
+            };
+          }),
         }] : []),
       },
       trace_id: traceId,

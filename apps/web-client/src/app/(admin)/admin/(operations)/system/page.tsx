@@ -384,7 +384,7 @@ export default function AdminSystemOverviewPage() {
             : `${count} sự kiện thanh toán cần đưa lại hàng đợi`,
           actionCount: capped ? null : count,
           freshnessAt: nowIso,
-          href: '/admin/dlq',
+          href: '/admin/dlq?tab=payment-outbox',
           hrefLabel: 'Xem Payment Outbox',
         });
       } else {
@@ -397,7 +397,7 @@ export default function AdminSystemOverviewPage() {
           summary: 'Không đọc được hàng đợi Payment Outbox.',
           actionCount: null,
           freshnessAt: null,
-          href: '/admin/dlq',
+          href: '/admin/dlq?tab=payment-outbox',
           hrefLabel: 'Kiểm tra Outbox',
         });
       }
@@ -417,7 +417,7 @@ export default function AdminSystemOverviewPage() {
             : `${count} sự kiện học tập cần đưa lại hàng đợi`,
           actionCount: capped ? null : count,
           freshnessAt: nowIso,
-          href: '/admin/dlq',
+          href: '/admin/dlq?tab=learning-outbox',
           hrefLabel: 'Xem Learning Outbox',
         });
       } else {
@@ -430,7 +430,7 @@ export default function AdminSystemOverviewPage() {
           summary: 'Không đọc được hàng đợi Learning Outbox.',
           actionCount: null,
           freshnessAt: null,
-          href: '/admin/dlq',
+          href: '/admin/dlq?tab=learning-outbox',
           hrefLabel: 'Kiểm tra Outbox',
         });
       }

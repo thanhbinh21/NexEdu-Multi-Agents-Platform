@@ -253,4 +253,162 @@ describe('Creator Path payment reconciliation', () => {
       data: expect.objectContaining({ status: 'CLEARED', resolvedBy: 'system:reconciliation' }),
     }));
   });
+
+  it('PAY-02: accepts PATH_FIXED ALREADY_OWNED line granted as PATH_ORDER keeping its prior version pin', async () => {
+    const oldVersionId = '55555555-5555-4555-8555-555555555555';
+    const order = {
+      ...pathOrder('COMPLETED'),
+      purchaseManifest: { pricingModel: 'PATH_FIXED', pathRevision: 2, pathFingerprint: 'path-fingerprint' },
+      lines: [{ lineId: 'line-owned', contentId, courseVersionId: versionId, accessAtQuote: 'ALREADY_OWNED' }],
+    };
+    const learning = {
+      orderId,
+      userId: 'learner-1',
+      pathId,
+      pathRevision: 2,
+      pathFingerprint: 'path-fingerprint',
+      manifest: {
+        pricingModel: 'PATH_FIXED',
+        pathId,
+        pathRevision: 2,
+        pathFingerprint: 'path-fingerprint',
+        sourceOrderId: orderId,
+        entries: [{
+          contentId,
+          requestedCourseVersionId: versionId,
+          learnedCourseVersionId: oldVersionId,
+          accessAtPurchase: 'GRANTED',
+          source: { kind: 'PATH_ORDER', id: orderId, lineId: 'line-owned' },
+        }],
+      },
+      entitlementSources: [{
+        sourceLineId: 'line-owned',
+        courseVersionId: oldVersionId,
+        revokedAt: null,
+        hasPriorActiveSource: true,
+        enrollment: { userId: 'learner-1', courseId: contentId, courseVersionId: oldVersionId, revokedAt: null },
+      }],
+    };
+    const upsert = vi.fn();
+    const prisma = {
+      order: { findMany: vi.fn().mockResolvedValue([order]) },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([creatorEarning()]) },
+      reconciliationFinding: { findUnique: vi.fn().mockResolvedValue(null), upsert, findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn() },
+    };
+    httpMock.fetchWithTimeout.mockImplementation(async (url: string) => new Response(JSON.stringify({
+      success: true,
+      data: { items: String(url).includes('/creator-path-orders') ? [learning] : [] },
+    }), { status: 200 }));
+
+    const result = await new ReconciliationService(prisma as never).scan('trace-pay02-path-fixed-owned', 10);
+
+    expect(result.summary.activeFindings).toBe(0);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('PAY-02: accepts PATH_FIXED NEW line preserving prior pin when Learning confirms hasPriorActiveSource', async () => {
+    const oldVersionId = '55555555-5555-4555-8555-555555555555';
+    const order = {
+      ...pathOrder('COMPLETED'),
+      purchaseManifest: { pricingModel: 'PATH_FIXED', pathRevision: 2, pathFingerprint: 'path-fingerprint' },
+      lines: [{ lineId: 'line-1', contentId, courseVersionId: versionId, accessAtQuote: 'NEW' }],
+    };
+    const learning = {
+      orderId,
+      userId: 'learner-1',
+      pathId,
+      pathRevision: 2,
+      pathFingerprint: 'path-fingerprint',
+      manifest: {
+        pricingModel: 'PATH_FIXED',
+        pathId,
+        pathRevision: 2,
+        pathFingerprint: 'path-fingerprint',
+        sourceOrderId: orderId,
+        entries: [{
+          contentId,
+          requestedCourseVersionId: versionId,
+          learnedCourseVersionId: oldVersionId,
+          accessAtPurchase: 'GRANTED',
+          source: { kind: 'PATH_ORDER', id: orderId, lineId: 'line-1' },
+        }],
+      },
+      entitlementSources: [{
+        sourceLineId: 'line-1',
+        courseVersionId: oldVersionId,
+        revokedAt: null,
+        hasPriorActiveSource: true,
+        enrollment: { userId: 'learner-1', courseId: contentId, courseVersionId: oldVersionId, revokedAt: null },
+      }],
+    };
+    const upsert = vi.fn();
+    const prisma = {
+      order: { findMany: vi.fn().mockResolvedValue([order]) },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([creatorEarning()]) },
+      reconciliationFinding: { findUnique: vi.fn().mockResolvedValue(null), upsert, findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn() },
+    };
+    httpMock.fetchWithTimeout.mockImplementation(async (url: string) => new Response(JSON.stringify({
+      success: true,
+      data: { items: String(url).includes('/creator-path-orders') ? [learning] : [] },
+    }), { status: 200 }));
+
+    const result = await new ReconciliationService(prisma as never).scan('trace-pay02-new-prior', 10);
+
+    expect(result.summary.activeFindings).toBe(0);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('PAY-02: still flags PATH_FIXED NEW line with mismatched pin when there is no prior active source', async () => {
+    const oldVersionId = '55555555-5555-4555-8555-555555555555';
+    const order = {
+      ...pathOrder('COMPLETED'),
+      purchaseManifest: { pricingModel: 'PATH_FIXED', pathRevision: 2, pathFingerprint: 'path-fingerprint' },
+      lines: [{ lineId: 'line-1', contentId, courseVersionId: versionId, accessAtQuote: 'NEW' }],
+    };
+    const learning = {
+      orderId,
+      userId: 'learner-1',
+      pathId,
+      pathRevision: 2,
+      pathFingerprint: 'path-fingerprint',
+      manifest: {
+        pricingModel: 'PATH_FIXED',
+        pathId,
+        pathRevision: 2,
+        pathFingerprint: 'path-fingerprint',
+        sourceOrderId: orderId,
+        entries: [{
+          contentId,
+          requestedCourseVersionId: versionId,
+          learnedCourseVersionId: oldVersionId,
+          accessAtPurchase: 'GRANTED',
+          source: { kind: 'PATH_ORDER', id: orderId, lineId: 'line-1' },
+        }],
+      },
+      entitlementSources: [{
+        sourceLineId: 'line-1',
+        courseVersionId: oldVersionId,
+        revokedAt: null,
+        hasPriorActiveSource: false,
+        enrollment: { userId: 'learner-1', courseId: contentId, courseVersionId: oldVersionId, revokedAt: null },
+      }],
+    };
+    const upsert = vi.fn(async ({ create }: { create: Record<string, unknown> }) => create);
+    const prisma = {
+      order: { findMany: vi.fn().mockResolvedValue([order]) },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([creatorEarning()]) },
+      reconciliationFinding: { findUnique: vi.fn().mockResolvedValue(null), upsert, findMany: vi.fn().mockResolvedValue([]), updateMany: vi.fn() },
+    };
+    httpMock.fetchWithTimeout.mockImplementation(async (url: string) => new Response(JSON.stringify({
+      success: true,
+      data: { items: String(url).includes('/creator-path-orders') ? [learning] : [] },
+    }), { status: 200 }));
+
+    const result = await new ReconciliationService(prisma as never).scan('trace-pay02-bad-pin', 10);
+
+    expect(result.summary.activeFindings).toBe(1);
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ classification: 'MISSING_PATH_ENTITLEMENT', severity: 'HIGH' }),
+    }));
+  });
 });

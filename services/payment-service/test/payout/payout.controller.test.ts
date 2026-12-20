@@ -1237,4 +1237,94 @@ describe('payout controller', () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(prismaMock.instructorEarning.updateMany).not.toHaveBeenCalled();
   });
+
+  it('PAY-05: reconciles a Test-mode UNKNOWN payout attempt strictly via sandbox evidence without releasing RESERVED', async () => {
+    const command = {
+      commandId,
+      attemptId,
+      reason: 'Check SePay sandbox history for stuck attempt',
+      noPendingInstruction: true,
+    };
+    const payout = {
+      id: payoutId, instructorId: 'creator-1', status: 'APPROVED', amount: decimal(100_000),
+      attemptCount: 1, settlementReference: null, destinationSnapshot: { bankName: 'VPBank', bankAccount: '123456789012', accountHolder: 'NGUYEN A' },
+    };
+    const attempt = {
+      id: attemptId, payoutId, attemptNumber: 1, status: 'UNKNOWN', amount: decimal(100_000),
+      destinationSnapshot: payout.destinationSnapshot, actorId: 'admin-sender', providerReference: null,
+      reconciliationCommandId: null, reconciliationRequestHash: null, reconciliationEvidence: { reportedBy: 'admin-sender' },
+      createdAt: new Date('2026-12-20T00:00:00.000Z'),
+    };
+    vi.mocked(payoutMode).mockReturnValue('test');
+    vi.mocked(payoutSource).mockResolvedValue('test');
+    const configSpy = vi.spyOn(sepay, 'loadSePayConfig').mockReturnValue({ webhookMode: 'test', apiUrl: 'https://userapi-sandbox.sepay.vn/v2', verifyTimeoutMs: 3000 } as sepay.SePayConfig);
+    const debitSpy = vi.spyOn(sepay, 'findSandboxDebits').mockResolvedValue([]);
+    try {
+      // 1. Live reconcile endpoint still rejects Test mode (409)
+      prismaMock.payout.findUnique.mockResolvedValue(payout);
+      prismaMock.payoutAttempt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(attempt);
+      const liveRes = mockResponse('admin-other', 'ADMIN');
+      await controller.reconcilePayoutTransfer({
+        headers: {}, body: {
+          commandId, attemptId, outcome: 'NOT_SENT', reason: 'Wrong live endpoint',
+          evidence: {
+            reference: 'REF-1', instructionReference: 'INST-1', documentSha256: 'a'.repeat(64),
+            observedAt: new Date().toISOString(), amountVnd: 100_000,
+            destinationFingerprint: 'b'.repeat(64), reviewedBankEvidence: true, finalResult: 'NOT_EXECUTED_NO_PENDING',
+          },
+        },
+      } as any, liveRes, payoutId);
+      expect(liveRes.status).toHaveBeenCalledWith(409);
+
+      // 2. Sandbox reconcile lookup failure fails closed (503, keeps UNKNOWN)
+      debitSpy.mockRejectedValueOnce(new Error('sandbox timeout'));
+      prismaMock.payoutAttempt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(attempt);
+      prismaMock.payoutAttempt.updateMany.mockClear();
+      const timeoutRes = mockResponse('admin-other', 'ADMIN');
+      await controller.reconcileSandboxPayoutTransfer({ headers: {}, body: command } as any, timeoutRes, payoutId);
+      expect(timeoutRes.status).toHaveBeenCalledWith(503);
+      expect(prismaMock.payoutAttempt.updateMany).not.toHaveBeenCalled();
+
+      // 3. Sandbox confirms 0 debits -> FAILED (keeps RESERVED allocations intact)
+      debitSpy.mockResolvedValueOnce([]);
+      prismaMock.payoutAttempt.findUnique
+        .mockResolvedValueOnce(null) // pre-lock prior
+        .mockResolvedValueOnce(attempt) // pre-lock target
+        .mockResolvedValueOnce(null) // in-TX prior
+        .mockResolvedValueOnce(attempt); // in-TX target
+      prismaMock.payoutAttempt.updateMany.mockResolvedValueOnce({ count: 1 });
+      const notSentRes = mockResponse('admin-other', 'ADMIN');
+      await controller.reconcileSandboxPayoutTransfer({ headers: {}, body: command } as any, notSentRes, payoutId);
+      expect(notSentRes.status).toHaveBeenCalledWith(200);
+      expect(prismaMock.payoutAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: attemptId, payoutId, status: 'UNKNOWN', reconciliationCommandId: null },
+        data: expect.objectContaining({ status: 'FAILED', reconciliationCommandId: commandId }),
+      }));
+      expect(prismaMock.payoutAllocation.updateMany).not.toHaveBeenCalled();
+
+      // 4. Sandbox confirms 1 debit -> VERIFIED_SENT with providerReference
+      debitSpy.mockResolvedValueOnce([{ id: 'sb-1', reference: 'SB-DEBIT-1', date: new Date() }]);
+      prismaMock.payoutAttempt.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(attempt)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(attempt);
+      prismaMock.payoutAttempt.updateMany.mockResolvedValueOnce({ count: 1 });
+      const sentRes = mockResponse('admin-other', 'ADMIN');
+      await controller.reconcileSandboxPayoutTransfer({ headers: {}, body: { ...command, commandId: '99999999-9999-4999-8999-999999999999' } } as any, sentRes, payoutId);
+      expect(sentRes.status).toHaveBeenCalledWith(200);
+      expect(prismaMock.payoutAttempt.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ status: 'VERIFIED_SENT', providerReference: 'SB-DEBIT-1' }),
+      }));
+
+      // 5. Rejects Live mode on sandbox endpoint (409)
+      vi.mocked(payoutMode).mockReturnValueOnce('live');
+      const rejectLiveRes = mockResponse('admin-other', 'ADMIN');
+      await controller.reconcileSandboxPayoutTransfer({ headers: {}, body: command } as any, rejectLiveRes, payoutId);
+      expect(rejectLiveRes.status).toHaveBeenCalledWith(409);
+    } finally {
+      configSpy.mockRestore();
+      debitSpy.mockRestore();
+    }
+  });
 });

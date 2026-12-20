@@ -6,7 +6,15 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { refreshPaymentOutboxMetrics } from './outbox-metrics.js';
 
 type OwnerMetric = {
-  name: 'outbox_open_total' | 'outbox_pending_total' | 'outbox_processing_total' | 'outbox_failed_total' | 'outbox_oldest_age_seconds';
+  name:
+    | 'outbox_open_total'
+    | 'outbox_pending_total'
+    | 'outbox_processing_total'
+    | 'outbox_failed_total'
+    | 'outbox_oldest_age_seconds'
+    | 'outbox_actionable_oldest_age_seconds'
+    | 'outbox_failed_oldest_age_seconds'
+    | 'outbox_sampled_at_epoch_seconds';
   value: number;
 };
 
@@ -29,6 +37,9 @@ export class OperationsMetricsController {
         { name: 'outbox_processing_total', value: snapshot.processing },
         { name: 'outbox_failed_total', value: snapshot.failed },
         { name: 'outbox_oldest_age_seconds', value: snapshot.oldestAgeSeconds },
+        { name: 'outbox_actionable_oldest_age_seconds', value: snapshot.oldestActionableAgeSeconds },
+        { name: 'outbox_failed_oldest_age_seconds', value: snapshot.oldestFailedAgeSeconds },
+        { name: 'outbox_sampled_at_epoch_seconds', value: snapshot.sampledAtEpochSeconds },
       ],
       trace_id: readHeaderValue(request.headers['x-trace-id']),
     };

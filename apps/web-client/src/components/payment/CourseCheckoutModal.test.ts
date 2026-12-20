@@ -34,5 +34,12 @@ describe('course checkout payment and access outcomes', () => {
   it('reports payment only after the exact order is COMPLETED and keeps pending access in a waiting state', () => {
     expect(resolveCourseCheckoutOutcome('COMPLETED', 'ACTIVE')).toBe('PAYMENT_AND_ACCESS_ACTIVE');
     expect(resolveCourseCheckoutOutcome('COMPLETED', 'NOT_ENROLLED')).toBe('PAYMENT_PENDING_ACCESS');
+    expect(resolveCourseCheckoutOutcome('COMPLETED', 'UNKNOWN')).toBe('PAYMENT_PENDING_ACCESS');
+  });
+
+  it('PAY-08: maps REVOKED enrollment distinctly instead of infinite pending-access waiting', () => {
+    expect(resolveCourseCheckoutOutcome('COMPLETED', 'REVOKED')).toBe('PAYMENT_ACCESS_REVOKED');
+    expect(resolveCourseCheckoutOutcome('PENDING', 'REVOKED')).toBe('ACCESS_REVOKED');
+    expect(resolveCourseCheckoutOutcome(null, 'REVOKED')).toBe('ACCESS_REVOKED');
   });
 });

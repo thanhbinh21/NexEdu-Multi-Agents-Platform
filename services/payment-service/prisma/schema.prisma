@@ -456,25 +456,60 @@ model PayoutAllocation {
 
 /// Transactional outbox de khong mat event sau khi order da hoan tat.
 model OutboxEvent {
-  id            String       @id @default(uuid())
-  topic         String
-  eventKey      String?      @map("event_key")
-  dedupeKey     String       @unique @map("dedupe_key")
-  payload       Json         @db.JsonB
-  traceId       String?      @map("trace_id")
-  status        OutboxStatus @default(PENDING)
-  retryCount    Int          @default(0) @map("retry_count")
-  nextAttemptAt DateTime     @default(now()) @map("next_attempt_at")
-  lastError     String?      @map("last_error") @db.Text
-  publishedAt   DateTime?    @map("published_at")
-  payloadPrunedAt DateTime? @map("payload_pruned_at") @db.Timestamptz(6)
-  createdAt     DateTime     @default(now()) @map("created_at")
-  updatedAt     DateTime     @updatedAt @map("updated_at")
+  id             String       @id @default(uuid())
+  topic          String
+  eventKey       String?      @map("event_key")
+  dedupeKey      String       @unique @map("dedupe_key")
+  payload        Json         @db.JsonB
+  traceId        String?      @map("trace_id")
+  status         OutboxStatus @default(PENDING)
+  retryCount     Int          @default(0) @map("retry_count")
+  failureVersion Int          @default(0) @map("failure_version")
+  nextAttemptAt  DateTime     @default(now()) @map("next_attempt_at")
+  lastError      String?      @map("last_error") @db.Text
+  publishedAt    DateTime?    @map("published_at")
+  payloadPrunedAt DateTime?   @map("payload_pruned_at") @db.Timestamptz(6)
+  createdAt      DateTime     @default(now()) @map("created_at")
+  updatedAt      DateTime     @updatedAt @map("updated_at")
+
+  recoveryCommands OutboxRecoveryCommand[]
 
   @@index([status, nextAttemptAt])
   @@index([status, payloadPrunedAt, publishedAt], map: "outbox_events_ttl_idx")
   @@index([topic])
+  @@index([eventKey])
+  @@index([traceId])
+  @@index([updatedAt(sort: Desc), id(sort: Desc)], map: "outbox_events_updated_cursor_idx")
   @@map("outbox_events")
+}
+
+/// Durable command receipt for Payment outbox manual recovery (R3).
+/// Written in the exact same transaction as the conditional CAS requeue.
+model OutboxRecoveryCommand {
+  id                      String   @id @default(uuid())
+  commandId               String   @unique @map("command_id")
+  outboxId                String   @map("outbox_id")
+  topic                   String
+  actorId                 String   @map("actor_id")
+  actorRole               String   @map("actor_role")
+  expectedFailureVersion  Int      @map("expected_failure_version")
+  resultingFailureVersion Int      @map("resulting_failure_version")
+  requestHash             String   @map("request_hash")
+  reasonCode              String   @map("reason_code")
+  reason                  String   @db.Text
+  outcome                 String
+  previousStatus          String   @map("previous_status")
+  resultingStatus         String   @map("resulting_status")
+  auditDelivered          Boolean? @map("audit_delivered")
+  traceId                 String?  @map("trace_id")
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  outbox OutboxEvent @relation(fields: [outboxId], references: [id], onDelete: Restrict)
+
+  @@unique([outboxId, expectedFailureVersion])
+  @@index([outboxId, createdAt(sort: Desc)])
+  @@index([actorId, createdAt(sort: Desc)])
+  @@map("outbox_recovery_commands")
 }
 
 /// Durable business notifications owned by Payment until Notification accepts them.

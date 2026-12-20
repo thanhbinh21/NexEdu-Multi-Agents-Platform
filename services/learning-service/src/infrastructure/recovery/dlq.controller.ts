@@ -60,7 +60,8 @@ function classifyDlqErrorCode(errorMessage?: string | null, lastFailureReason?: 
 
 function mapFailedEvent(event: {
   id: string; topic: string; consumerId: string; eventId: string; traceId: string | null;
-  retryCount: number; status: string; errorMessage: string; lastFailureReason?: string | null; createdAt: Date;
+  retryCount: number; status: string; errorMessage: string; lastFailureReason?: string | null;
+  createdAt: Date; claimedAt?: Date | null; retriedAt?: Date | null;
 }) {
   return {
     id: event.id,
@@ -72,6 +73,8 @@ function mapFailedEvent(event: {
     status: event.status,
     errorCode: classifyDlqErrorCode(event.errorMessage, event.lastFailureReason),
     createdAt: event.createdAt,
+    ...(event.claimedAt !== undefined ? { claimedAt: event.claimedAt } : {}),
+    ...(event.retriedAt !== undefined ? { retriedAt: event.retriedAt } : {}),
   };
 }
 
@@ -224,6 +227,8 @@ export class DlqController {
 
       const status = typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : undefined;
       const topic = typeof req.query.topic === 'string' ? req.query.topic.trim() : undefined;
+      const eventId = typeof req.query.eventId === 'string' ? req.query.eventId.trim() : undefined;
+      const consumerId = typeof req.query.consumerId === 'string' ? req.query.consumerId.trim() : undefined;
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : undefined;
 
       const where: Record<string, unknown> = {};
@@ -239,6 +244,8 @@ export class DlqController {
         where.status = status;
       }
       if (topic) where.topic = topic;
+      if (eventId) where.eventId = eventId;
+      if (consumerId) where.consumerId = consumerId;
       if (search) {
         andConditions.push({
           OR: [
@@ -258,7 +265,11 @@ export class DlqController {
       const [events, total] = await Promise.all([
         this.prisma.failedEvent.findMany({
           where, skip, take: limit, orderBy: { createdAt: 'desc' },
-          select: { id: true, topic: true, consumerId: true, eventId: true, traceId: true, retryCount: true, status: true, errorMessage: true, lastFailureReason: true, createdAt: true },
+          select: {
+            id: true, topic: true, consumerId: true, eventId: true, traceId: true,
+            retryCount: true, status: true, errorMessage: true, lastFailureReason: true,
+            createdAt: true, claimedAt: true, retriedAt: true,
+          },
         }),
         this.prisma.failedEvent.count({ where }),
       ]);
@@ -284,6 +295,107 @@ export class DlqController {
         trace_id: traceId,
       };
       return res.status(500).json(response);
+    }
+  }
+
+  @Get('order-entitlement/:orderId')
+  async getOrderEntitlementReadback(@Req() req: Request) {
+    const res = createResponseAdapter(req);
+    const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
+    const actorId = readActorId(req);
+    const orderId = String(req.params.orderId ?? '').trim();
+    if (!orderId) {
+      return res.status(400).json({ success: false, code: 400, message: 'Thiếu mã đơn hàng cần kiểm tra quyền học.', data: null, trace_id: traceId });
+    }
+    const capability = await verifyAdminCapability({ caller: 'learning-service', userId: actorId, capability: 'ops.recovery', traceId });
+    if (!capability.allowed) {
+      return res.status(capability.code).json({ success: false, code: capability.code, message: capability.message, data: null, trace_id: traceId });
+    }
+    try {
+      const [enrollment, sources, pathManifest, learningOutbox] = await Promise.all([
+        this.prisma.enrollment.findUnique({
+          where: { orderId },
+          select: { id: true, courseId: true, courseVersionId: true, orderId: true, enrolledAt: true, revokedAt: true },
+        }),
+        this.prisma.enrollmentEntitlementSource.findMany({
+          where: { sourceType: { in: ['LEGACY_ORDER', 'PATH_ORDER'] }, sourceId: orderId },
+          select: {
+            sourceType: true,
+            sourceLineId: true,
+            courseVersionId: true,
+            grantedAt: true,
+            revokedAt: true,
+            enrollment: { select: { id: true, courseId: true, courseVersionId: true, revokedAt: true } },
+          },
+        }),
+        this.prisma.creatorPathEnrollmentManifest.findUnique({
+          where: { requestKey: orderId },
+          select: { id: true, pathId: true, pathRevision: true, pathFingerprint: true, sourceOrderId: true, manifest: true, createdAt: true },
+        }),
+        this.prisma.outboxEvent.findMany({
+          where: { eventKey: orderId },
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+          select: { id: true, topic: true, status: true, retryCount: true, nextAttemptAt: true, lastError: true, publishedAt: true, createdAt: true, updatedAt: true },
+        }),
+      ]);
+
+      const manifestRecord = pathManifest && isRecord(pathManifest.manifest) ? pathManifest.manifest : null;
+      const manifestEntries = manifestRecord && Array.isArray(manifestRecord.entries) ? manifestRecord.entries : [];
+
+      return res.status(200).json({
+        success: true,
+        code: 200,
+        message: 'Đã đọc trạng thái quyền học từ Learning.',
+        data: {
+          orderId,
+          observedAt: new Date().toISOString(),
+          courseEntitlement: enrollment
+            ? {
+                status: enrollment.revokedAt ? 'REVOKED' : 'ACTIVE',
+                enrollmentId: enrollment.id,
+                courseId: enrollment.courseId,
+                courseVersionId: enrollment.courseVersionId,
+                enrolledAt: enrollment.enrolledAt.toISOString(),
+                revokedAt: enrollment.revokedAt?.toISOString() ?? null,
+              }
+            : null,
+          entitlementSources: sources.map((source) => ({
+            sourceType: source.sourceType,
+            sourceLineId: source.sourceLineId,
+            courseVersionId: source.courseVersionId,
+            grantedAt: source.grantedAt.toISOString(),
+            revokedAt: source.revokedAt?.toISOString() ?? null,
+            enrollmentStatus: source.enrollment.revokedAt ? 'REVOKED' : 'ACTIVE',
+            enrollmentCourseId: source.enrollment.courseId,
+            enrollmentCourseVersionId: source.enrollment.courseVersionId,
+          })),
+          creatorPathManifest: pathManifest
+            ? {
+                id: pathManifest.id,
+                pathId: pathManifest.pathId,
+                pathRevision: pathManifest.pathRevision,
+                sourceOrderId: pathManifest.sourceOrderId,
+                entryCount: manifestEntries.length,
+                createdAt: pathManifest.createdAt.toISOString(),
+              }
+            : null,
+          learningOutbox: learningOutbox.map((row) => ({
+            id: row.id,
+            topic: row.topic,
+            status: row.status,
+            attemptCount: row.retryCount,
+            errorCode: row.lastError ? outboxErrorCode(row.lastError) : 'NONE',
+            publishedAt: row.publishedAt?.toISOString() ?? null,
+            createdAt: row.createdAt.toISOString(),
+            updatedAt: row.updatedAt.toISOString(),
+          })),
+        },
+        trace_id: traceId,
+      });
+    } catch {
+      logger.error({ errorCode: 'ADMIN_DLQ_ENTITLEMENT_READ_FAILED', orderId, traceId }, 'Failed to read order entitlement readback');
+      return res.status(500).json({ success: false, code: 500, message: 'Chưa đọc được trạng thái quyền học. Hãy thử lại.', data: null, trace_id: traceId });
     }
   }
 

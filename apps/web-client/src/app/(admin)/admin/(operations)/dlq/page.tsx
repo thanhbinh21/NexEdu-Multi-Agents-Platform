@@ -18,7 +18,6 @@ import {
   getAdminFailedLearningOutboxAction,
   getAdminFailedPaymentOutboxAction,
   requeueAdminLearningOutboxAction,
-  requeueAdminPaymentOutboxAction,
   resolveAdminFailedEvent,
   retryAdminFailedEvent,
 } from '@/app/actions/admin';
@@ -44,6 +43,8 @@ import { SoftSelect } from '@/components/ui/soft-select';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
+import { PaymentOutboxRecoveryPanel } from '@/components/admin/PaymentOutboxRecoveryPanel';
+import { parseDlqTabParam } from '@/lib/admin/payment-outbox-recovery';
 import { cn } from '@/lib/utils';
 
 type DlqTab = 'events' | 'payment' | 'learning';
@@ -86,7 +87,16 @@ function describeRetryability(ev: AdminFailedEventDetailDto): string {
 export default function AdminDlqPage() {
   const searchParams = useSearchParams();
   const initialSearch = searchParams.get('search') ?? '';
-  const [tab, setTab] = useState<DlqTab>('events');
+  const initialTabParam = parseDlqTabParam(searchParams.get('tab'));
+  const initialTab: DlqTab = initialTabParam === 'payment-outbox'
+    ? 'payment'
+    : initialTabParam === 'learning-outbox'
+      ? 'learning'
+      : 'events';
+  const initialOutboxId = searchParams.get('outboxId') ?? '';
+  const initialOrderId = searchParams.get('orderId') ?? '';
+  const initialTraceId = searchParams.get('traceId') ?? '';
+  const [tab, setTab] = useState<DlqTab>(initialTab);
   const [search, setSearch] = useState(initialSearch);
   const [appliedSearch, setAppliedSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState('');
@@ -107,12 +117,11 @@ export default function AdminDlqPage() {
   const [learningOutboxError, setLearningOutboxError] = useState<string | null>(null);
   const [detailEvent, setDetailEvent] = useState<AdminFailedEventDetailDto | null>(null);
 
-  const [paymentOutboxReasons, setPaymentOutboxReasons] = useState<Record<string, string>>({});
   const [learningOutboxReasons, setLearningOutboxReasons] = useState<Record<string, string>>({});
 
   const [pendingAction, setPendingAction] = useState<{ eventId: string; status: 'RETRY' | 'RESOLVED' | 'IGNORED' } | null>(null);
   const [pendingOutboxAction, setPendingOutboxAction] = useState<{
-    queue: 'payment-outbox' | 'learning-outbox';
+    queue: 'learning-outbox';
     id: string;
     topic: string;
     reason: string;
@@ -210,23 +219,13 @@ export default function AdminDlqPage() {
     if (!pendingOutboxAction) return false;
     setBusy(true);
     try {
-      if (pendingOutboxAction.queue === 'payment-outbox') {
-        const res = await requeueAdminPaymentOutboxAction(pendingOutboxAction.id, pendingOutboxAction.reason);
-        if (!res.success) {
-          toast('error', 'Không đưa lại hàng đợi payment-outbox được', res.message || 'Vui lòng thử lại.');
-          return false;
-        }
-        toast('success', 'Đã đưa sự kiện payment-outbox vào hàng đợi');
-        setPaymentOutboxReasons((prev) => ({ ...prev, [pendingOutboxAction.id]: '' }));
-      } else {
-        const res = await requeueAdminLearningOutboxAction(pendingOutboxAction.id, pendingOutboxAction.reason);
-        if (!res.success) {
-          toast('error', 'Không đưa lại hàng đợi learning-outbox được', res.message || 'Vui lòng thử lại.');
-          return false;
-        }
-        toast('success', 'Đã đưa sự kiện learning-outbox vào hàng đợi');
-        setLearningOutboxReasons((prev) => ({ ...prev, [pendingOutboxAction.id]: '' }));
+      const res = await requeueAdminLearningOutboxAction(pendingOutboxAction.id, pendingOutboxAction.reason);
+      if (!res.success) {
+        toast('error', 'Không đưa lại hàng đợi learning-outbox được', res.message || 'Vui lòng thử lại.');
+        return false;
       }
+      toast('success', 'Đã đưa sự kiện learning-outbox vào hàng đợi');
+      setLearningOutboxReasons((prev) => ({ ...prev, [pendingOutboxAction.id]: '' }));
       await loadAll();
       return true;
     } finally {
@@ -416,50 +415,12 @@ export default function AdminDlqPage() {
       )}
 
       {tab === 'payment' && (
-        <AdminDataState loading={loading} error={paymentOutboxError} onRetry={() => void loadAll()} empty={paymentOutbox.length === 0} emptyTitle="Payment Dead Outbox trống">
-          <Table aria-label="Danh sách Payment Outbox lỗi">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Topic / ID</TableHead>
-                <TableHead>Lỗi</TableHead>
-                <TableHead>Lý do khôi phục (&gt;= 10 ký tự)</TableHead>
-                <TableHead className="text-right">Thao tác</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {paymentOutbox.map((item) => (
-                <TableRow key={item.id}>
-                  <TableCell className="font-mono text-xs">{item.topic} · {item.id.slice(0, 8)}</TableCell>
-                  <TableCell><StatusBadge status={item.errorCode} size="sm" /></TableCell>
-                  <TableCell>
-                    <Input
-                      aria-label={`Lý do khôi phục payment-outbox ${item.id}`}
-                      value={paymentOutboxReasons[item.id] ?? ''}
-                      onChange={(e) => setPaymentOutboxReasons((p) => ({ ...p, [item.id]: e.target.value }))}
-                      placeholder="Nhập lý do khôi phục..."
-                    />
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      size="sm"
-                      disabled={busy || (paymentOutboxReasons[item.id]?.trim().length ?? 0) < 10}
-                      onClick={() =>
-                        setPendingOutboxAction({
-                          queue: 'payment-outbox',
-                          id: item.id,
-                          topic: item.topic,
-                          reason: paymentOutboxReasons[item.id]!.trim(),
-                        })
-                      }
-                    >
-                      Đưa lại hàng đợi
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </AdminDataState>
+        <PaymentOutboxRecoveryPanel
+          initialOutboxId={initialOutboxId}
+          initialOrderId={initialOrderId}
+          initialTraceId={initialTraceId}
+          onRecovered={() => void loadAll()}
+        />
       )}
 
       {tab === 'learning' && (
@@ -587,7 +548,7 @@ export default function AdminDlqPage() {
         }
         message={
           pendingOutboxAction
-            ? `Hàng đợi sở hữu: ${pendingOutboxAction.queue} (${pendingOutboxAction.queue === 'payment-outbox' ? 'payment-service' : 'learning-service'}) · Topic: ${pendingOutboxAction.topic} · Lý do: "${pendingOutboxAction.reason}"`
+            ? `Hàng đợi sở hữu: learning-outbox (learning-service) · Topic: ${pendingOutboxAction.topic} · Lý do: "${pendingOutboxAction.reason}"`
             : ''
         }
         loading={busy}

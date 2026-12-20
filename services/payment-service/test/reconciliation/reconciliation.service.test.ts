@@ -486,4 +486,53 @@ describe('ReconciliationService bounded scan', () => {
       status: 'OPEN',
     });
   });
+
+  it('PAY-04: returns a stable nextCursor when truncated and scans the next window without dropping orders', async () => {
+    const order1 = { ...courseOrder('order-1', 'course-1', 'student-1'), createdAt: new Date('2026-10-01T00:00:00.000Z') };
+    const order2 = { ...courseOrder('order-2', 'course-2', 'student-2'), createdAt: new Date('2026-10-01T00:01:00.000Z') };
+    const findMany = vi.fn()
+      .mockResolvedValueOnce([order1, order2])
+      .mockResolvedValueOnce([order2]);
+    const prisma = {
+      order: { findMany },
+      instructorEarning: { findMany: vi.fn().mockResolvedValue([]) },
+      reconciliationFinding: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        upsert: vi.fn(async ({ create }: { create: Record<string, unknown> }) => ({ id: String(create.invariantKey), ...create })),
+        findMany: vi.fn().mockResolvedValue([]),
+        updateMany: vi.fn(),
+      },
+    };
+    httpMock.fetchWithTimeout.mockImplementation(async (url: string) => Response.json({
+      success: true,
+      data: {
+        items: String(url).includes('/enrollments?')
+          ? [order1, order2].map((o) => ({ id: `enr-${o.id}`, orderId: o.id, userId: o.userId, courseId: o.courseId, courseVersionId: 'version-1' }))
+          : [],
+      },
+    }));
+
+    const service = new ReconciliationService(prisma as never);
+    const page1 = await service.scan('trace-cursor-1', 1);
+    expect(page1.summary.truncated).toBe(true);
+    expect(page1.summary.checkedOrders).toBe(1);
+    expect((page1.summary as { nextCursor?: { createdAt: string; id: string } | null }).nextCursor).toEqual({
+      createdAt: order1.createdAt.toISOString(),
+      id: 'order-1',
+    });
+
+    const page2 = await (service as { scan: (t: string, l: number, c?: { createdAt: string; id: string }) => Promise<typeof page1> })
+      .scan('trace-cursor-2', 1, (page1.summary as { nextCursor?: { createdAt: string; id: string } }).nextCursor);
+    expect(page2.summary.truncated).toBe(false);
+    expect(page2.summary.checkedOrders).toBe(1);
+    expect(findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      where: expect.objectContaining({
+        OR: [
+          { createdAt: { gt: order1.createdAt } },
+          { createdAt: order1.createdAt, id: { gt: 'order-1' } },
+        ],
+      }),
+    }));
+  });
 });

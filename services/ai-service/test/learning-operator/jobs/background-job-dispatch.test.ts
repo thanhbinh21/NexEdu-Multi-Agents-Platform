@@ -276,4 +276,56 @@ describe('AI background dispatcher wakeup and query coalescing', () => {
     expect(store.learningOperatorTask.findUnique).toHaveBeenCalledTimes(1);
     expect(deliveredUpdates).toHaveLength(1);
   });
+
+  it('A-S: round-robins V4 RUN_CHILD jobs across actors so a heavy actor does not starve small actors', async () => {
+    const baseTime = new Date('2026-12-20T00:00:00.000Z');
+    const idA1 = '10000000-0000-4000-8000-000000000001';
+    const idA2 = '10000000-0000-4000-8000-000000000002';
+    const idA3 = '10000000-0000-4000-8000-000000000003';
+    const idB1 = '10000000-0000-4000-8000-000000000004';
+    const idC1 = '10000000-0000-4000-8000-000000000005';
+    const makeRow = (n: number, targetId: string) => ({
+      id: `00000000-0000-4000-8000-00000000000${n}`,
+      schemaVersion: 4,
+      status: 'V4',
+      deliveryRevision: 1,
+      deliveryState: 'PENDING',
+      nextAttemptAt: new Date(baseTime.getTime() + n * 1000),
+      job: {
+        schemaVersion: 4,
+        jobId: `00000000-0000-4000-8000-00000000000${n}`,
+        kind: 'RUN_CHILD',
+        targetId,
+        targetRevision: 1,
+        deliveryRevision: 1,
+        writerGeneration: 1,
+        workflowEpoch: 1,
+        profileVersion: 'v1',
+        expiresAt: new Date(baseTime.getTime() + 600_000).toISOString(),
+      },
+    });
+    const rows = [
+      makeRow(1, idA1),
+      makeRow(2, idA2),
+      makeRow(3, idA3),
+      makeRow(4, idB1),
+      makeRow(5, idC1),
+    ];
+    const prisma = {
+      aiChildTask: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: idA1, ownerId: 'actor-heavy', createdAt: new Date(baseTime.getTime() + 1000) },
+          { id: idA2, ownerId: 'actor-heavy', createdAt: new Date(baseTime.getTime() + 2000) },
+          { id: idA3, ownerId: 'actor-heavy', createdAt: new Date(baseTime.getTime() + 3000) },
+          { id: idB1, ownerId: 'actor-small-b', createdAt: new Date(baseTime.getTime() + 4000) },
+          { id: idC1, ownerId: 'actor-small-c', createdAt: new Date(baseTime.getTime() + 5000) },
+        ]),
+      },
+    };
+    const dispatcher = new BackgroundJobDispatcherService(prisma as never);
+    const ordered = await (dispatcher as any).orderFairV4ChildRows(rows);
+    expect(ordered.map((r: any) => r.job.targetId)).toEqual([
+      idA1, idB1, idC1, idA2, idA3,
+    ]);
+  });
 });

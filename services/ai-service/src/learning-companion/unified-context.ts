@@ -467,11 +467,11 @@ export function canAskClarification(field: CompanionClarificationField, previous
 }
 
 const ORDINAL_PATTERNS: Array<{ ordinal: number; pattern: RegExp }> = [
-  { ordinal: 1, pattern: /(?:cái|mục|phần|ví\s+dụ)\s+thứ\s+(?:nhất|1)|\bfirst\s+(?:one|item|example)\b/iu },
-  { ordinal: 2, pattern: /(?:cái|mục|phần|ví\s+dụ)\s+thứ\s+(?:hai|2)|\bsecond\s+(?:one|item|example)\b/iu },
-  { ordinal: 3, pattern: /(?:cái|mục|phần|ví\s+dụ)\s+thứ\s+(?:ba|3)|\bthird\s+(?:one|item|example)\b/iu },
-  { ordinal: 4, pattern: /(?:cái|mục|phần|ví\s+dụ)\s+thứ\s+(?:tư|bốn|4)|\bfourth\s+(?:one|item|example)\b/iu },
-  { ordinal: 5, pattern: /(?:cái|mục|phần|ví\s+dụ)\s+thứ\s+(?:năm|5)|\bfifth\s+(?:one|item|example)\b/iu },
+  { ordinal: 1, pattern: /(?:cái|mục|phần|ý|ví\s+dụ)\s+thứ\s+(?:nhất|1)|\bfirst\s+(?:one|item|example|point)\b/iu },
+  { ordinal: 2, pattern: /(?:cái|mục|phần|ý|ví\s+dụ)\s+thứ\s+(?:hai|2)|\bsecond\s+(?:one|item|example|point)\b/iu },
+  { ordinal: 3, pattern: /(?:cái|mục|phần|ý|ví\s+dụ)\s+thứ\s+(?:ba|3)|\bthird\s+(?:one|item|example|point)\b/iu },
+  { ordinal: 4, pattern: /(?:cái|mục|phần|ý|ví\s+dụ)\s+thứ\s+(?:tư|bốn|4)|\bfourth\s+(?:one|item|example|point)\b/iu },
+  { ordinal: 5, pattern: /(?:cái|mục|phần|ý|ví\s+dụ)\s+thứ\s+(?:năm|5)|\bfifth\s+(?:one|item|example|point)\b/iu },
 ];
 
 export type OrdinalResolution =

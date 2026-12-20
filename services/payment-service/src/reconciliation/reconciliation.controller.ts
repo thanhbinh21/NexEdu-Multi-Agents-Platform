@@ -40,8 +40,12 @@ export class ReconciliationController {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
     if (!(await this.ensureReconcileCapability(request, response, traceId))) return response;
     try {
-      const limit = Number((request.body as { limit?: unknown } | undefined)?.limit || 1000);
-      const result = await this.reconciliation.scan(traceId, Number.isFinite(limit) ? limit : 1000);
+      const body = (request.body || {}) as { limit?: unknown; cursor?: { createdAt?: unknown; id?: unknown } };
+      const limit = Number(body.limit || 1000);
+      const cursor = body.cursor && typeof body.cursor.createdAt === 'string' && typeof body.cursor.id === 'string'
+        ? { createdAt: body.cursor.createdAt, id: body.cursor.id }
+        : undefined;
+      const result = await this.reconciliation.scan(traceId, Number.isFinite(limit) ? limit : 1000, cursor);
       return response.status(200).json({ success: true, code: 200, message: 'Đã hoàn tất quét đối soát.', data: result, trace_id: traceId });
     } catch (error) {
       return response.status(503).json(failure(error, traceId));

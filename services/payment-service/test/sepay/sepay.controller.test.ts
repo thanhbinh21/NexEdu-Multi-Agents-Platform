@@ -2,7 +2,10 @@ import { createHmac } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SePayController } from '../../src/sepay/sepay.controller.js';
 
-const outboxMock = vi.hoisted(() => ({ enqueuePaymentCompletedOutbox: vi.fn() }));
+const outboxMock = vi.hoisted(() => ({
+  enqueuePaymentCompletedOutbox: vi.fn(),
+  enqueueCreatorPathOrderCompletedOutbox: vi.fn(),
+}));
 const sepayConfigMock = vi.hoisted(() => ({ loadSePayConfig: vi.fn(() => ({
   webhookSecret: 'test-webhook-secret', accountNumber: '0123456789', currency: 'VND', webhookMode: 'test',
 })) }));
@@ -103,6 +106,7 @@ describe('SePayController payment completion contract', () => {
     };
     prismaMock = { $transaction: vi.fn(async (callback) => callback(tx)) };
     outboxMock.enqueuePaymentCompletedOutbox.mockResolvedValue({ id: 'outbox-1', created: true });
+    outboxMock.enqueueCreatorPathOrderCompletedOutbox.mockResolvedValue({ id: 'outbox-path-1', created: true });
     earningMock.createInstructorEarningForCompletedOrder.mockResolvedValue({ id: 'earning-1', status: 'AVAILABLE' });
   });
 
@@ -136,9 +140,14 @@ describe('SePayController payment completion contract', () => {
     const signature = `sha256=${createHmac('sha256', 'test-webhook-secret')
       .update(`${timestamp}.${rawBody}`).digest('hex')}`;
     const create = vi.fn().mockResolvedValue({ id: 'audit-1' });
-    const controller = new SePayController({
+    const localTx = {
       paymentWebhookAudit: { create },
       paymentReconciliationItem: { upsert: vi.fn().mockResolvedValue({ id: 'reconciliation-1' }) },
+    };
+    const controller = new SePayController({
+      $transaction: vi.fn(async (cb: (client: typeof localTx) => Promise<unknown>) => cb(localTx)),
+      paymentWebhookAudit: { create },
+      paymentReconciliationItem: localTx.paymentReconciliationItem,
     } as never);
     const req = {
       body: Buffer.from(rawBody), headers: {},
@@ -416,5 +425,173 @@ describe('SePayController payment completion contract', () => {
       data: { status: 'EXPIRED', failureReason: 'Another order for this course has completed' },
     });
     expect(tx.paymentProviderTransaction.createMany).toHaveBeenCalledOnce();
+  });
+
+  it('PAY-01: keeps a second paid Creator Path order in manual review without creating another earning or outbox', async () => {
+    const createdAt = new Date('2026-08-20T04:50:00.000Z');
+    const expiresAt = new Date('2026-08-20T05:15:00.000Z');
+    const pathOrderA = {
+      ...order('EXPIRED', expiresAt),
+      id: 'path-order-a',
+      productType: 'CREATOR_PATH',
+      courseId: null,
+      courseVersionId: null,
+      creatorPathId: 'path-1',
+      createdAt,
+    };
+    tx.order.findUnique.mockResolvedValue(pathOrderA);
+    tx.order.findFirst.mockResolvedValue({ id: 'path-order-b' });
+
+    const outcome = await new SePayController(prismaMock as never).completePaidOrderFromSePay({
+      order: pathOrderA as never,
+      webhook: { ...webhook, transactionId: 'sepay-tx-a', transactionDate: '2026-08-20 12:00:00' },
+      traceId: 'trace-pay01-path-duplicate',
+    });
+
+    expect(outcome).toEqual({ status: 'RECONCILIATION_REQUIRED' });
+    expect(tx.order.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: { not: 'path-order-a' },
+        userId: 'user-1',
+        productType: 'CREATOR_PATH',
+        creatorPathId: 'path-1',
+        status: 'COMPLETED',
+      },
+      select: { id: true },
+    });
+    expect(tx.paymentProviderTransaction.createMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: [expect.objectContaining({ orderId: 'path-order-a', providerTransactionId: 'sepay-tx-a' })],
+      skipDuplicates: true,
+    }));
+    expect(tx.paymentWebhookAudit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ outcome: 'COMPLETED_ORDER_CONFLICT' }),
+    }));
+    expect(tx.paymentReconciliationItem.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ orderId: 'path-order-a', reason: 'MANUAL_REVIEW' }),
+    }));
+    expect(tx.order.update).not.toHaveBeenCalled();
+    expect(earningMock.createInstructorEarningForCompletedOrder).not.toHaveBeenCalled();
+    expect(outboxMock.enqueueCreatorPathOrderCompletedOutbox).not.toHaveBeenCalled();
+  });
+
+  it('PAY-01: expires sibling pending Creator Path orders for the same path when one completes', async () => {
+    const pathOrderB = {
+      ...order('PENDING'),
+      id: 'path-order-b',
+      productType: 'CREATOR_PATH',
+      courseId: null,
+      courseVersionId: null,
+      creatorPathId: 'path-1',
+      purchaseManifest: {
+        pathRevision: 2,
+        pathFingerprint: 'fp-1',
+        title: 'Backend Path',
+        learningMode: 'FREE',
+        contentOrder: [],
+        contents: [],
+      },
+    };
+    const siblingPending = { id: 'path-order-a', status: 'PENDING' };
+    tx.order.findFirst.mockResolvedValue(null);
+    tx.order.findMany.mockResolvedValue([siblingPending]);
+    tx.order.findUnique
+      .mockResolvedValueOnce(pathOrderB)
+      .mockResolvedValueOnce({ status: 'PENDING', expiresAt: new Date(Date.now() + 60_000) });
+    tx.order.update.mockResolvedValue({ ...pathOrderB, status: 'COMPLETED', paidAt: new Date('2026-08-20T12:00:00.000Z') });
+    Object.assign(tx, {
+      orderLine: {
+        findMany: vi.fn().mockResolvedValue([{
+          lineId: 'line-1',
+          contentId: 'content-1',
+          courseVersionId: 'version-1',
+          contentTitle: 'Content 1',
+          contentSlug: 'content-1',
+          unitPrice: decimal(250_000),
+          chargedAmount: decimal(250_000),
+          accessAtQuote: 'NEW',
+        }]),
+      },
+    });
+
+    const outcome = await new SePayController(prismaMock as never).completePaidOrderFromSePay({
+      order: pathOrderB as never,
+      webhook: { ...webhook, transactionId: 'sepay-tx-b' },
+      traceId: 'trace-pay01-path-expire-sibling',
+    });
+
+    expect(outcome.status).toBe('CONFIRM_SUCCESS');
+    expect(tx.order.findMany).toHaveBeenCalledWith({
+      where: {
+        id: { not: 'path-order-b' },
+        userId: 'user-1',
+        productType: 'CREATOR_PATH',
+        creatorPathId: 'path-1',
+        status: 'PENDING',
+      },
+      select: { id: true, status: true },
+    });
+    expect(tx.order.update).toHaveBeenCalledWith({
+      where: { id: 'path-order-a' },
+      data: { status: 'EXPIRED', failureReason: 'Another order for this course has completed' },
+    });
+  });
+
+  it('PAY-03: returns 503 instead of 200 ACK when persisting ACCOUNT_MISMATCH reconciliation fails', async () => {
+    const timestamp = String(Math.floor(Date.now() / 1_000));
+    const rawBody = JSON.stringify({
+      id: 98765, accountNumber: '9999999999', code: 'NEXAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      transferType: 'in', transferAmount: 250_000,
+    });
+    const signature = `sha256=${createHmac('sha256', 'test-webhook-secret')
+      .update(`${timestamp}.${rawBody}`).digest('hex')}`;
+    const localTx = {
+      paymentWebhookAudit: { create: vi.fn().mockResolvedValue({ id: 'audit-1' }) },
+      paymentReconciliationItem: { upsert: vi.fn().mockRejectedValue(new Error('DB write failed')) },
+    };
+    const controller = new SePayController({
+      $transaction: vi.fn(async (cb: (client: typeof localTx) => Promise<unknown>) => cb(localTx)),
+    } as never);
+    const req = {
+      body: Buffer.from(rawBody), headers: {},
+      header: (name: string) => ({ 'x-sepay-timestamp': timestamp, 'x-sepay-signature': signature }[name]),
+    };
+    const json = vi.fn();
+    const res = { status: vi.fn(() => ({ json })) };
+
+    await controller.handleWebhook(req as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 503 }));
+    expect(localTx.paymentReconciliationItem.upsert).toHaveBeenCalledOnce();
+  });
+
+  it('PAY-03: returns 503 instead of 200 ACK when persisting ORDER_NOT_FOUND reconciliation fails', async () => {
+    const timestamp = String(Math.floor(Date.now() / 1_000));
+    const rawBody = JSON.stringify({
+      id: 98766, accountNumber: '0123456789', code: 'NEXBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+      transferType: 'in', transferAmount: 250_000,
+    });
+    const signature = `sha256=${createHmac('sha256', 'test-webhook-secret')
+      .update(`${timestamp}.${rawBody}`).digest('hex')}`;
+    const localTx = {
+      paymentWebhookAudit: { create: vi.fn().mockResolvedValue({ id: 'audit-2' }) },
+      paymentReconciliationItem: { upsert: vi.fn().mockRejectedValue(new Error('DB write failed')) },
+    };
+    const controller = new SePayController({
+      order: { findUnique: vi.fn().mockResolvedValue(null) },
+      $transaction: vi.fn(async (cb: (client: typeof localTx) => Promise<unknown>) => cb(localTx)),
+    } as never);
+    const req = {
+      body: Buffer.from(rawBody), headers: {},
+      header: (name: string) => ({ 'x-sepay-timestamp': timestamp, 'x-sepay-signature': signature }[name]),
+    };
+    const json = vi.fn();
+    const res = { status: vi.fn(() => ({ json })) };
+
+    await controller.handleWebhook(req as never, res as never);
+
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(json).toHaveBeenCalledWith(expect.objectContaining({ success: false, code: 503 }));
+    expect(localTx.paymentReconciliationItem.upsert).toHaveBeenCalledOnce();
   });
 });

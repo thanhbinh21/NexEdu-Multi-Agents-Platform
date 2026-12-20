@@ -247,16 +247,63 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
     }
   }
 
+  private async orderFairV4ChildRows(rows: AiAgentJobOutbox[]): Promise<AiAgentJobOutbox[]> {
+    if (rows.length <= 1 || typeof this.prisma.aiChildTask?.findMany !== 'function') return rows;
+    const childRowById = new Map<string, AiAgentJobOutbox>();
+    const otherRows: AiAgentJobOutbox[] = [];
+    for (const row of rows) {
+      const parsed = aiBackgroundJobAnySchema.safeParse(row.job);
+      if (parsed.success && parsed.data.schemaVersion === 4 && parsed.data.kind === 'RUN_CHILD' && !childRowById.has(parsed.data.targetId)) {
+        childRowById.set(parsed.data.targetId, row);
+      } else {
+        otherRows.push(row);
+      }
+    }
+    if (childRowById.size <= 1) return rows;
+    const children = await this.prisma.aiChildTask.findMany({
+      where: { id: { in: [...childRowById.keys()] } },
+      select: { id: true, ownerId: true, createdAt: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    if (children.length <= 1) return rows;
+    const queuesByOwner = new Map<string, AiAgentJobOutbox[]>();
+    const seen = new Set<string>();
+    for (const child of children) {
+      const row = childRowById.get(child.id);
+      if (!row) continue;
+      seen.add(child.id);
+      const bucket = queuesByOwner.get(child.ownerId) ?? [];
+      bucket.push(row);
+      queuesByOwner.set(child.ownerId, bucket);
+    }
+    const interleaved: AiAgentJobOutbox[] = [];
+    const queues = [...queuesByOwner.values()];
+    let added = true;
+    while (added) {
+      added = false;
+      for (const q of queues) {
+        const next = q.shift();
+        if (next) {
+          interleaved.push(next);
+          added = true;
+        }
+      }
+    }
+    const missing = [...childRowById.entries()].filter(([id]) => !seen.has(id)).map(([, row]) => row);
+    return [...otherRows, ...interleaved, ...missing];
+  }
+
   private async orderFairResearchRows(
     rows: AiAgentJobOutbox[],
     now: Date,
   ): Promise<AiAgentJobOutbox[]> {
-    if (rows.length <= 1 || typeof this.prisma.researchTask?.findMany !== 'function') {
-      return rows;
+    const v4Ordered = await this.orderFairV4ChildRows(rows);
+    if (v4Ordered.length <= 1 || typeof this.prisma.researchTask?.findMany !== 'function') {
+      return v4Ordered;
     }
     const researchRowByTaskId = new Map<string, AiAgentJobOutbox>();
     const nonResearchRows: AiAgentJobOutbox[] = [];
-    for (const row of rows) {
+    for (const row of v4Ordered) {
       const parsed = aiBackgroundJobAnySchema.safeParse(row.job);
       if (parsed.success && parsed.data.schemaVersion === 3 && parsed.data.kind === 'RUN_RESEARCH') {
         if (!researchRowByTaskId.has(parsed.data.targetId)) {
@@ -269,7 +316,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       }
     }
     if (researchRowByTaskId.size <= 1) {
-      return rows;
+      return v4Ordered;
     }
     const taskIds = [...researchRowByTaskId.keys()];
     const [authority, tasks] = await Promise.all([
@@ -290,7 +337,7 @@ export class BackgroundJobDispatcherService implements OnModuleInit, OnModuleDes
       }),
     ]);
     if (tasks.length <= 1) {
-      return rows;
+      return v4Ordered;
     }
     const ownerIds = [...new Set(tasks.map((t) => t.ownerId))];
     const actorHistory = await this.prisma.researchTask.findMany({

@@ -327,12 +327,15 @@ export function buildDeterministicBatchSummary(goal: string | null, state: AiStu
   lines.push('');
   lines.push('**Điểm cần kiểm tra lại:** Một lần chọn sai chỉ là một tín hiệu. Hãy thử lại trong tình huống mới.');
   if (wrongAnswers.length > 0) {
+    const selfExplanationByQuestion = new Map((state.selfExplanations ?? []).map((entry) => [entry.questionId, entry.note.trim()]));
     for (const ans of wrongAnswers) {
       const item = itemById.get(ans.questionId);
       const selectedLabel = item?.choices[ans.selectedIndex] ?? `Lựa chọn ${String.fromCharCode(65 + ans.selectedIndex)}`;
       const correctLabel = item ? (item.choices[item.correctIndex] ?? `Đáp án ${String.fromCharCode(65 + item.correctIndex)}`) : '';
       const detail = item?.explanation ? ` — ${item.explanation}` : '';
-      lines.push(`- Câu ${ans.index} (${ans.focusConcept}): Bạn chọn "${selectedLabel}"${correctLabel ? `, đáp án đúng là "${correctLabel}"` : ''}${detail}`);
+      const note = selfExplanationByQuestion.get(ans.questionId);
+      const noteSuffix = note ? ` (Ghi chú bạn tự giải thích: "${note.slice(0, 200)}" — chưa tự động chấm lại hay xác nhận đã hiểu)` : '';
+      lines.push(`- Câu ${ans.index} (${ans.focusConcept}): Bạn chọn "${selectedLabel}"${correctLabel ? `, đáp án đúng là "${correctLabel}"` : ''}${detail}${noteSuffix}`);
     }
   } else if (answeredCount > 0) {
     lines.push('- Không ghi nhận lỗi nhầm lẫn ở các câu bạn đã trả lời.');
@@ -511,6 +514,16 @@ export function projectStudySession(session: AiStudySession, override?: 'EXPIRED
   });
 }
 
+export function packAnalysisContextForCoach(body: string, maxChars = 6_000): string {
+  const cleaned = stripPlainTextCitationMarkers(body);
+  if (cleaned.length <= maxChars) return cleaned;
+  const marker = '\n\n[... phần giữa đã được rút gọn để giữ cả nội dung đầu và kết luận/giới hạn cuối ...]\n\n';
+  const budget = Math.max(0, maxChars - marker.length);
+  const headChars = Math.floor(budget * 0.6);
+  const tailChars = budget - headChars;
+  return `${cleaned.slice(0, headChars)}${marker}${cleaned.slice(cleaned.length - tailChars)}`;
+}
+
 export function coachBatchMessages(
   packet: AiContextPacketV1,
   session: AiStudySession,
@@ -565,7 +578,7 @@ export function coachBatchMessages(
         analysisContext: {
           title: analysisContext.title,
           summary: stripPlainTextCitationMarkers(analysisContext.summary),
-          keyFindings: stripPlainTextCitationMarkers(analysisContext.body).slice(0, 6_000),
+          keyFindings: packAnalysisContextForCoach(analysisContext.body, 6_000),
         },
       } : {}),
       sources: visibleSources,
@@ -647,7 +660,7 @@ export function coachMessages(kind: StudyInvocation, stage: AiStudySessionStageV
         analysisContext: {
           title: analysisContext.title,
           summary: stripPlainTextCitationMarkers(analysisContext.summary),
-          keyFindings: stripPlainTextCitationMarkers(analysisContext.body).slice(0, 6_000),
+          keyFindings: packAnalysisContextForCoach(analysisContext.body, 6_000),
         },
       } : {}),
       sources: visibleSources,

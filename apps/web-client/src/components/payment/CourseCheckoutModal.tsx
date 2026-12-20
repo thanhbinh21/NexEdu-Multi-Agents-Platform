@@ -35,6 +35,9 @@ export function resolveCourseCheckoutOutcome(orderStatus: OrderStatus | null, en
   if (enrollmentStatus === 'ACTIVE') {
     return orderStatus === 'COMPLETED' ? 'PAYMENT_AND_ACCESS_ACTIVE' : 'ACCESS_ACTIVE';
   }
+  if (enrollmentStatus === 'REVOKED') {
+    return orderStatus === 'COMPLETED' ? 'PAYMENT_ACCESS_REVOKED' : 'ACCESS_REVOKED';
+  }
   return orderStatus === 'COMPLETED' ? 'PAYMENT_PENDING_ACCESS' : 'WAITING';
 }
 
@@ -172,10 +175,10 @@ export function CourseCheckoutModal({
           handleEnrollmentActivated(true);
         } else if (outcome === 'ACCESS_ACTIVE') {
           handleEnrollmentActivated(false);
+        } else if (outcome === 'PAYMENT_ACCESS_REVOKED' || outcome === 'ACCESS_REVOKED') {
+          setErrorMsg('Quyền học đã bị thu hồi. Thanh toán không tự khôi phục quyền truy cập; vui lòng liên hệ hỗ trợ, không mua lại.');
         } else if (outcome === 'PAYMENT_PENDING_ACCESS') {
           setErrorMsg('Thanh toán đã được xác nhận. Đang chờ quyền học, bạn không cần mua lại.');
-        } else if (accessRes.data.status === 'REVOKED') {
-          setErrorMsg('Quyền học đã bị thu hồi. Thanh toán không tự khôi phục quyền truy cập.');
         }
       } else {
         setEnrollment('ERROR');
@@ -318,7 +321,7 @@ export function CourseCheckoutModal({
   const expiryMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
   const remainingMs = Number.isFinite(expiryMs) ? Math.max(0, expiryMs - nowMs) : 0;
   const isExpired = status === 'EXPIRED' || (status === 'PENDING' && Number.isFinite(expiryMs) && remainingMs <= 0);
-  const isPaidPendingAccess = status === 'COMPLETED' && enrollment !== 'ACTIVE';
+  const isPaidPendingAccess = status === 'COMPLETED' && enrollment !== 'ACTIVE' && enrollment !== 'REVOKED';
   const isFailed = status === 'FAILED';
 
   const statusBadgeProps: { status: OrderStatus; label: string } = isExpired && status === 'PENDING'
@@ -336,17 +339,44 @@ export function CourseCheckoutModal({
   return (
     <>
     {!open && status === 'COMPLETED' && enrollment !== 'ACTIVE' && (
-      <div role="status" className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
-        <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-emerald-700" aria-hidden="true" />
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold">Đã xác nhận thanh toán</p>
-          <p className="mt-0.5 text-xs">Thanh toán đã được xác nhận. Đang chờ quyền học, bạn không cần mua lại.</p>
-          {errorMsg ? <p className="mt-1 text-xs">{errorMsg}</p> : null}
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void refreshStatus(true)}>
-            Kiểm tra lại quyền học
-          </Button>
+      enrollment === 'REVOKED' ? (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <Clock3 className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Quyền học đã bị thu hồi</p>
+            <p className="mt-0.5 text-xs">
+              Thanh toán đã được xác nhận, nhưng quyền truy cập khóa học đang ở trạng thái thu hồi. Bạn không cần mua lại; vui lòng liên hệ hỗ trợ để được kiểm tra.
+            </p>
+            <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void refreshStatus(true)}>
+              Kiểm tra lại quyền học
+            </Button>
+          </div>
         </div>
-      </div>
+      ) : enrollment === 'ERROR' ? (
+        <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <Clock3 className="mt-0.5 size-4 shrink-0 text-amber-700" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Chưa xác minh được quyền học</p>
+            <p className="mt-0.5 text-xs">Thanh toán đã được xác nhận nhưng chưa đọc được trạng thái quyền học. Bạn không cần mua lại.</p>
+            {errorMsg ? <p className="mt-1 text-xs">{errorMsg}</p> : null}
+            <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void refreshStatus(true)}>
+              Kiểm tra lại quyền học
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div role="status" className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-emerald-700" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">Đã xác nhận thanh toán</p>
+            <p className="mt-0.5 text-xs">Thanh toán đã được xác nhận. Đang chờ quyền học, bạn không cần mua lại.</p>
+            {errorMsg ? <p className="mt-1 text-xs">{errorMsg}</p> : null}
+            <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void refreshStatus(true)}>
+              Kiểm tra lại quyền học
+            </Button>
+          </div>
+        </div>
+      )
     )}
     <Dialog open={open && status !== 'COMPLETED'} onOpenChange={onOpenChange} aria-labelledby={titleId} aria-describedby={descId}>
       <DialogContent onClose={() => onOpenChange(false)} className="max-w-lg max-h-[95dvh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">

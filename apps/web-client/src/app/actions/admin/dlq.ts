@@ -10,19 +10,287 @@ import type {
 export interface AdminPaymentOutboxDto {
   id: string;
   topic: string;
+  eventKey?: string | null;
   status: string;
   attemptCount: number;
+  failureVersion?: number;
   nextAttemptAt: string;
+  isTerminal?: boolean;
   errorCode: string;
   traceId: string | null;
+  publishedAt?: string | null;
+  payloadPrunedAt?: string | null;
+  ageSeconds?: number;
   createdAt: string;
   updatedAt: string;
 }
 
 export type AdminLearningOutboxDto = AdminPaymentOutboxDto;
 
+export type PaymentOutboxReasonCode =
+  | 'BROKER_RECOVERED'
+  | 'WORKER_RECOVERED'
+  | 'CONFIG_FIXED'
+  | 'OWNER_DEPENDENCY_RECOVERED'
+  | 'OPS_VERIFIED_REQUEUE';
+
+export interface AdminPaymentOutboxSearchResultDto {
+  asOf: string;
+  total: number;
+  hasMore: boolean;
+  nextCursor: string | null;
+  items: AdminPaymentOutboxDto[];
+}
+
+export interface AdminPaymentOutboxLookupMatchDto {
+  orderId: string;
+  productType: string;
+  orderStatus: string;
+  outboxEvents: Array<{ id: string; topic: string; status: string }>;
+}
+
+export interface AdminOutboxRecoveryReceiptDto {
+  commandId: string;
+  outboxId?: string;
+  actorId?: string;
+  actorRole?: string;
+  expectedFailureVersion: number;
+  resultingFailureVersion: number;
+  reasonCode: string;
+  reason?: string;
+  outcome: string;
+  previousStatus: string;
+  resultingStatus: string;
+  auditDelivered: boolean | null;
+  traceId?: string | null;
+  createdAt: string;
+}
+
+export interface AdminPaymentOutboxDetailDto {
+  observedAt: string;
+  outbox: AdminPaymentOutboxDto & {
+    payloadValid: boolean;
+    identityValid: boolean;
+    eligibleForRequeue: boolean;
+    ineligibleReasonCode: string | null;
+    expectedConsumers: string[];
+  };
+  order: {
+    id: string;
+    productType: string;
+    status: string;
+    amountVnd: number;
+    currency: string;
+    hasProviderReceipt: boolean;
+    receiptCount: number;
+    pendingReconciliationCount: number;
+    paidAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+  } | null;
+  earning: {
+    id: string;
+    orderId: string;
+    status: string;
+    netAmountVnd: number;
+    createdAt: string;
+  } | null;
+  payout: {
+    id: string;
+    status: string;
+    amountVnd: number;
+    attemptCount: number;
+    unknownAttemptCount: number;
+    settledAt: string | null;
+    updatedAt: string;
+  } | null;
+  recoveryCommands: AdminOutboxRecoveryReceiptDto[];
+}
+
+export interface AdminOrderEntitlementReadbackDto {
+  orderId: string;
+  observedAt: string;
+  courseEntitlement: {
+    status: 'ACTIVE' | 'REVOKED';
+    enrollmentId: string;
+    courseId: string;
+    courseVersionId: string | null;
+    enrolledAt: string;
+    revokedAt: string | null;
+  } | null;
+  entitlementSources: Array<{
+    sourceType: string;
+    sourceLineId: string;
+    courseVersionId: string | null;
+    grantedAt: string;
+    revokedAt: string | null;
+    enrollmentStatus: 'ACTIVE' | 'REVOKED';
+    enrollmentCourseId: string;
+    enrollmentCourseVersionId: string | null;
+  }>;
+  creatorPathManifest: {
+    id: string;
+    pathId: string;
+    pathRevision: number;
+    sourceOrderId: string | null;
+    entryCount: number;
+    createdAt: string;
+  } | null;
+  learningOutbox: Array<{
+    id: string;
+    topic: string;
+    status: string;
+    attemptCount: number;
+    errorCode: string;
+    publishedAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+}
+
+export interface AdminPaymentOutboxCaseDto {
+  detail: AdminPaymentOutboxDetailDto | null;
+  detailError: string | null;
+  dlqEvents: AdminFailedEventDto[];
+  dlqError: string | null;
+  entitlement: AdminOrderEntitlementReadbackDto | null;
+  entitlementError: string | null;
+}
+
 export async function getAdminFailedPaymentOutboxAction() {
   return callApi<AdminPaymentOutboxDto[]>('/payment/api/admin/payment-outbox', { method: 'GET' }, true);
+}
+
+export async function searchAdminPaymentOutboxAction(params: {
+  outboxId?: string;
+  orderId?: string;
+  traceId?: string;
+  status?: 'FAILED' | 'PENDING' | 'PROCESSING' | 'PUBLISHED' | 'ALL';
+  topic?: string;
+  limit?: number;
+  cursor?: string;
+  asOf?: string;
+}) {
+  const query = new URLSearchParams();
+  if (params.outboxId?.trim()) query.set('outboxId', params.outboxId.trim());
+  if (params.orderId?.trim()) query.set('orderId', params.orderId.trim());
+  if (params.traceId?.trim()) query.set('traceId', params.traceId.trim());
+  if (params.status) query.set('status', params.status);
+  if (params.topic?.trim()) query.set('topic', params.topic.trim());
+  if (params.limit) query.set('limit', String(params.limit));
+  if (params.cursor) query.set('cursor', params.cursor);
+  if (params.asOf) query.set('asOf', params.asOf);
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  return callApi<AdminPaymentOutboxSearchResultDto>(
+    `/payment/api/admin/payment-outbox/search${suffix}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function lookupAdminPaymentOutboxByFinanceRefAction(params: {
+  paymentCode?: string;
+  providerTransactionId?: string;
+}) {
+  const body: Record<string, string> = {};
+  if (params.paymentCode?.trim()) body.paymentCode = params.paymentCode.trim();
+  if (params.providerTransactionId?.trim()) body.providerTransactionId = params.providerTransactionId.trim();
+  return callApi<{ matches: AdminPaymentOutboxLookupMatchDto[] }>(
+    '/payment/api/admin/payment-outbox/lookup',
+    { method: 'POST', body: JSON.stringify(body) },
+    true,
+  );
+}
+
+export async function getAdminPaymentOutboxCommandAction(commandId: string) {
+  return callApi<AdminOutboxRecoveryReceiptDto>(
+    `/payment/api/admin/payment-outbox/commands/${encodeURIComponent(commandId)}`,
+    { method: 'GET' },
+    true,
+  );
+}
+
+export async function getAdminPaymentOutboxCaseAction(outboxId: string): Promise<AdminPaymentOutboxCaseDto> {
+  const [detailRes, dlqRes] = await Promise.allSettled([
+    callApi<AdminPaymentOutboxDetailDto>(
+      `/payment/api/admin/payment-outbox/${encodeURIComponent(outboxId)}/detail`,
+      { method: 'GET' },
+      true,
+    ),
+    callApi<{ events: AdminFailedEventDto[]; pagination: PaginationDto }>(
+      `/learning/api/admin/dlq?eventId=${encodeURIComponent(outboxId)}&limit=20`,
+      { method: 'GET' },
+      true,
+    ),
+  ]);
+
+  const detail = detailRes.status === 'fulfilled' && detailRes.value.success ? detailRes.value.data : null;
+  const detailError = detail
+    ? null
+    : detailRes.status === 'fulfilled'
+      ? (detailRes.value.code === 403 ? 'Bạn không có quyền xem chi tiết Payment Outbox.' : detailRes.value.message || 'Chưa tải được chi tiết Payment Outbox.')
+      : 'Chưa kết nối được Payment owner.';
+
+  const dlqEvents = dlqRes.status === 'fulfilled' && dlqRes.value.success && dlqRes.value.data
+    ? dlqRes.value.data.events
+    : [];
+  const dlqError = dlqRes.status === 'fulfilled' && dlqRes.value.success
+    ? null
+    : dlqRes.status === 'fulfilled' && dlqRes.value.code === 403
+      ? 'Bạn không có quyền xem DLQ tại Learning.'
+      : 'Chưa xác định được trạng thái DLQ từ Learning.';
+
+  let entitlement: AdminOrderEntitlementReadbackDto | null = null;
+  let entitlementError: string | null = null;
+  const orderId = detail?.order?.id ?? detail?.outbox?.eventKey ?? null;
+  const isOrderTopic = detail?.outbox?.topic === 'payment.order.completed'
+    || detail?.outbox?.topic === 'payment.creator-path.order.completed.v1';
+
+  if (isOrderTopic && orderId) {
+    const entRes = await callApi<AdminOrderEntitlementReadbackDto>(
+      `/learning/api/admin/dlq/order-entitlement/${encodeURIComponent(orderId)}`,
+      { method: 'GET' },
+      true,
+    ).catch(() => null);
+    if (entRes?.success && entRes.data) {
+      entitlement = entRes.data;
+    } else if (entRes?.code === 403) {
+      entitlementError = 'Bạn không có quyền kiểm tra quyền học từ Learning.';
+    } else {
+      entitlementError = 'Chưa xác định được quyền học thực tế từ Learning.';
+    }
+  }
+
+  return { detail, detailError, dlqEvents, dlqError, entitlement, entitlementError };
+}
+
+export async function requeueAdminPaymentOutboxV2Action(input: {
+  id: string;
+  commandId: string;
+  expectedFailureVersion: number;
+  reasonCode: PaymentOutboxReasonCode;
+  reason: string;
+}) {
+  return callApi<{
+    id: string;
+    status: string;
+    topic: string;
+    failureVersion: number;
+    duplicate: boolean;
+    receipt: AdminOutboxRecoveryReceiptDto;
+  }>(
+    `/payment/api/admin/payment-outbox/${encodeURIComponent(input.id)}/requeue`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        commandId: input.commandId,
+        expectedFailureVersion: input.expectedFailureVersion,
+        reasonCode: input.reasonCode,
+        reason: input.reason,
+      }),
+    },
+    true,
+  );
 }
 
 export async function requeueAdminPaymentOutboxAction(id: string, reason: string) {
@@ -70,6 +338,8 @@ export async function getAdminFailedEvents(params: {
   limit?: number;
   status?: string;
   topic?: string;
+  eventId?: string;
+  consumerId?: string;
   search?: string;
 }): Promise<ApiResponse<{ events: AdminFailedEventDto[]; pagination: PaginationDto }>> {
   const query = new URLSearchParams();
@@ -77,6 +347,8 @@ export async function getAdminFailedEvents(params: {
   if (params.limit) query.set('limit', String(params.limit));
   if (params.status) query.set('status', params.status);
   if (params.topic) query.set('topic', params.topic);
+  if (params.eventId?.trim()) query.set('eventId', params.eventId.trim());
+  if (params.consumerId?.trim()) query.set('consumerId', params.consumerId.trim());
   if (params.search?.trim()) query.set('search', params.search.trim());
 
   return callApi<{ events: AdminFailedEventDto[]; pagination: PaginationDto }>(

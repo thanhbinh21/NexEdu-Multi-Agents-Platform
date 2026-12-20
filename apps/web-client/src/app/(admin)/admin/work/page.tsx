@@ -449,7 +449,7 @@ export default function AdminWorkInboxPage() {
             priority: 'HIGH',
             state: out.status,
             occurredAt: out.updatedAt || out.createdAt,
-            href: '/admin/dlq',
+            href: `/admin/dlq?tab=payment-outbox&outboxId=${encodeURIComponent(out.id)}`,
             capturedAt: syncCapturedAt,
           });
         }
@@ -478,7 +478,7 @@ export default function AdminWorkInboxPage() {
             priority: 'HIGH',
             state: out.status,
             occurredAt: out.updatedAt || out.createdAt,
-            href: '/admin/dlq',
+            href: `/admin/dlq?tab=learning-outbox&outboxId=${encodeURIComponent(out.id)}`,
             capturedAt: syncCapturedAt,
           });
         }

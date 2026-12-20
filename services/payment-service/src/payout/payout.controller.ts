@@ -1191,6 +1191,111 @@ export class PayoutController {
     return this.recordBankReconciliation(req, res, id, false);
   }
 
+  @Post('api/admin/payouts/:id/transfer/reconcile-sandbox')
+  @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
+  async reconcileSandboxPayoutTransfer(@Req() req: Request, @Res() res: Response, @Param('id') id: string) {
+    const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
+    const adminId = readHeaderValue(req.headers['x-user-id']) || res.locals.userId || '';
+    const fail = (code: number, message: string) => res.status(code).json({ success: false, code, message, data: null, trace_id: traceId });
+    const cap = await verifyAdminCapability({ caller: 'payment-service', userId: adminId, capability: 'finance.payout.settle', traceId });
+    if (!cap.allowed) return fail(cap.code, cap.message);
+    const parsed = z.object({
+      commandId: z.string().uuid(),
+      attemptId: z.string().uuid(),
+      reason: z.string().trim().min(6).max(500),
+      noPendingInstruction: z.literal(true),
+    }).strict().safeParse(req.body);
+    if (!parsed.success) return fail(400, 'Vui lòng kiểm tra mã lệnh, lần chuyển, lý do đối soát và xác nhận không còn lệnh chờ.');
+    if (payoutMode() !== 'test') return fail(409, 'Đối soát Sandbox chỉ áp dụng cho môi trường thử nghiệm.');
+    const command = parsed.data;
+    const payloadHash = hashEvidence({ purpose: 'PAYOUT_SANDBOX_UNKNOWN_RECONCILIATION', payoutId: id, ...command });
+    const requestHash = hashEvidence({ actorId: adminId, payloadHash });
+    const conflict = { code: 409, message: 'Chứng từ hoặc lượt chuyển đã thay đổi. Hãy tải lại chi tiết để đối chiếu.' };
+
+    // Pre-read attempt & query SePay Sandbox outside any DB row lock.
+    const priorBeforeLock = await this.prisma.payoutAttempt.findUnique({ where: { reconciliationCommandId: command.commandId } });
+    if (priorBeforeLock) {
+      const status = receiptOutcome(priorBeforeLock.reconciliationEvidence);
+      if (priorBeforeLock.id !== command.attemptId || priorBeforeLock.payoutId !== id || priorBeforeLock.reconciliationRequestHash !== requestHash || !status) {
+        return fail(conflict.code, conflict.message);
+      }
+      return res.status(200).json({ success: true, code: 200, message: 'Đã ghi nhận kết quả đối soát Sandbox.',
+        data: { attemptId: command.attemptId, status, duplicate: true }, trace_id: traceId });
+    }
+    const targetAttempt = await this.prisma.payoutAttempt.findUnique({ where: { id: command.attemptId } });
+    if (!targetAttempt || targetAttempt.payoutId !== id || targetAttempt.status !== 'UNKNOWN' || targetAttempt.reconciliationCommandId) {
+      return fail(conflict.code, conflict.message);
+    }
+    let sandboxDebits: Awaited<ReturnType<typeof findSandboxDebits>>;
+    try {
+      sandboxDebits = await findSandboxDebits(loadSePayConfig(), transferMemo(targetAttempt), toAmount(targetAttempt.amount), targetAttempt.createdAt);
+    } catch {
+      return fail(503, 'Chưa thể tra cứu lịch sử SePay Sandbox lúc này. Yêu cầu vẫn giữ nguyên trạng thái UNKNOWN.');
+    }
+
+    const outcome: 'SENT' | 'NOT_SENT' = sandboxDebits.length > 0 ? 'SENT' : 'NOT_SENT';
+    const selectedReference = sandboxDebits[0]?.reference;
+    const status = outcome === 'SENT' ? 'VERIFIED_SENT' : 'FAILED';
+    try {
+      const result = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
+        const prior = await tx.payoutAttempt.findUnique({ where: { reconciliationCommandId: command.commandId } });
+        if (prior) {
+          const priorStatus = receiptOutcome(prior.reconciliationEvidence);
+          if (prior.id !== command.attemptId || prior.payoutId !== id || prior.reconciliationRequestHash !== requestHash || !priorStatus) return conflict;
+          return { status: priorStatus, duplicate: true };
+        }
+        const payout = await tx.payout.findUnique({ where: { id } });
+        const attempt = await tx.payoutAttempt.findUnique({ where: { id: command.attemptId } });
+        if (!payout || payout.status !== 'APPROVED' || !attempt || attempt.payoutId !== id || attempt.attemptNumber !== payout.attemptCount
+          || attempt.status !== 'UNKNOWN' || attempt.reconciliationCommandId) return conflict;
+        if (payoutMode() !== 'test' || await payoutSource(tx, id) !== 'test') return conflict;
+        const updated = await tx.payoutAttempt.updateMany({
+          where: { id: attempt.id, payoutId: id, status: 'UNKNOWN', reconciliationCommandId: null },
+          data: {
+            status,
+            providerReference: selectedReference,
+            reconciliationCommandId: command.commandId,
+            reconciliationRequestHash: requestHash,
+            reconciliationEvidence: {
+              ...command,
+              outcome,
+              matchedReferences: sandboxDebits.map((row) => row.reference),
+              uncertainty: attempt.reconciliationEvidence,
+              origin: 'SEPAY_SANDBOX_UNKNOWN_RECONCILIATION',
+              actorId: adminId,
+              initiatorId: attempt.actorId,
+              recordedAt: new Date().toISOString(),
+              payoutId: id,
+            } as Prisma.InputJsonValue,
+          },
+        });
+        if (updated.count !== 1) throw new Error('PAYOUT_TRANSFER_ATTEMPT_CHANGED');
+        await tx.payout.update({
+          where: { id },
+          data: outcome === 'SENT'
+            ? { settlementReference: selectedReference }
+            : { transferStartedAt: null, transferStartedBy: null },
+        });
+        return { status, duplicate: false };
+      }, { timeout: 15_000 });
+      if ('code' in result) return fail(result.code, result.message);
+      if (!result.duplicate) {
+        await writeAuditLog({
+          actorId: adminId, actorRole: 'ADMIN', action: 'PAYOUT_TRANSFER_RECONCILED_SANDBOX_' + outcome,
+          resourceType: 'PAYOUT', resourceId: id, targetLabel: id,
+          payload: { attemptId: command.attemptId, commandId: command.commandId, origin: 'SEPAY_SANDBOX_UNKNOWN_RECONCILIATION', matchedCount: sandboxDebits.length },
+          traceId,
+        });
+      }
+      return res.status(200).json({ success: true, code: 200, message: 'Đã ghi nhận kết quả đối soát Sandbox.',
+        data: { attemptId: command.attemptId, status: result.status, duplicate: result.duplicate, matchedCount: sandboxDebits.length }, trace_id: traceId });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') return fail(409, 'Mã lệnh hoặc mã chứng từ đã được ghi nhận. Hãy tải lại chi tiết.');
+      return fail(503, 'Chưa xác nhận được kết quả. Hãy tải lại chi tiết và thử lại cùng yêu cầu.');
+    }
+  }
+
   private async recordBankReconciliation(req: Request, res: Response, id: string, notSentOnly: boolean) {
     const traceId = readHeaderValue(req.headers['x-trace-id']) || crypto.randomUUID();
     const adminId = readHeaderValue(req.headers['x-user-id']) || res.locals.userId || '';

@@ -1239,6 +1239,67 @@ describe('Study session command journal', () => {
     expect(userPayload.analysisContext.keyFindings).not.toContain(refId);
   });
 
+  it('AI-04: preserves key findings and limitations placed past char 6,000 inside the same 6,000-char handoff budget', () => {
+    const packet = buildAiContextPacket({
+      runId: randomUUID(), conversationId: c, ownerId: actor.userId, turnId: randomUUID(), purpose: 'MAIN',
+      goal: 'So sánh Redis và Memcached', policyVersion: 'unified-ai-v1', termsVersion: conversation.termsVersion,
+      profileVersion: conversation.profileVersion, consentRevision: conversation.revision,
+      createdAt: new Date().toISOString(), expiresAt: conversation.payloadExpiresAt.toISOString(),
+      passages: [], allowedCapabilities: ['STUDY_COACH'],
+    });
+    const headMarker = 'HEAD_FINDING_REDIS_PERSISTENCE';
+    const tailMarker = 'TAIL_LIMITATION_MEMCACHED_NO_PERSISTENCE';
+    const body = `${headMarker}: ${'chi tiết kỹ thuật trung gian. '.repeat(350)}\nKết luận cuối: ${tailMarker}`;
+    expect(body.length).toBeGreaterThan(8_000);
+    const messages = coachBatchMessages(
+      packet,
+      {
+        ...session,
+        sessionVersion: 2,
+        goal: 'Ôn tập Redis vs Memcached',
+        studyState: {
+          schemaVersion: 2, depth: 'STANDARD', evidenceMode: 'GENERAL', questionTarget: 3,
+          currentQuestionIndex: 0, completedQuestionIds: [], currentQuestionAttemptCount: 0,
+          agenda: [{ index: 1, topic: 'Redis vs Memcached', evidenceMode: 'GENERAL' }],
+        },
+      } as any,
+      { title: 'Redis vs Memcached', summary: 'So sánh hai cache.', body },
+    );
+    const keyFindings = JSON.parse(messages[1]!.content).analysisContext.keyFindings as string;
+    expect(keyFindings.length).toBeLessThanOrEqual(6_000);
+    expect(keyFindings).toContain(headMarker);
+    expect(keyFindings).toContain(tailMarker);
+  });
+
+  it('AI-05: reflects learner selfExplanation neutrally in batch summary without altering score or claiming mastery', async () => {
+    const { buildDeterministicBatchSummary } = await import('../../src/learning-companion/study-coach.js');
+    const summary = buildDeterministicBatchSummary('Redis TTL', {
+      schemaVersion: 2,
+      depth: 'STANDARD',
+      evidenceMode: 'GENERAL',
+      questionTarget: 1,
+      currentQuestionIndex: 1,
+      completedQuestionIds: ['q1'],
+      currentQuestionAttemptCount: 1,
+      agenda: [{ index: 1, topic: 'Redis TTL', evidenceMode: 'GENERAL' }],
+      quizMode: 'BATCH_MCQ_V1',
+      quizItems: [{
+        id: 'q1', index: 1, agendaIndex: 1, prompt: 'EXPIRE dùng để làm gì?',
+        choices: ['A. Xóa ngay', 'B. Đặt TTL', 'C. Nhân bản', 'D. Sao lưu'],
+        correctIndex: 1, explanation: 'EXPIRE đặt thời gian sống cho khóa.',
+        focusConcept: 'Redis EXPIRE', difficulty: 'BASIC', questionType: 'RECALL', sourceRefIds: [],
+      }],
+      quizAnswers: [{
+        questionId: 'q1', index: 1, selectedIndex: 0, isCorrect: false, focusConcept: 'Redis EXPIRE',
+        answeredAt: new Date().toISOString(),
+      }],
+      selfExplanations: [{ questionId: 'q1', note: 'Mình nhớ nhầm sang DEL, thực ra EXPIRE đặt TTL' }],
+    } as any);
+    expect(summary).toContain('0/1');
+    expect(summary).toContain('Mình nhớ nhầm sang DEL, thực ra EXPIRE đặt TTL');
+    expect(summary).toContain('chưa tự động chấm lại hay xác nhận đã hiểu');
+  });
+
   it('coachBatchMessages preserves every requested target through 20 without clamping', () => {
     const packet = buildAiContextPacket({
       runId: randomUUID(), conversationId: c, ownerId: actor.userId, turnId: randomUUID(), purpose: 'STUDY',

@@ -250,6 +250,9 @@ describe('Working state, ordinals and learner preferences', () => {
     expect(resolveOrdinalReference('Giải thích cái thứ hai rõ hơn', state)).toEqual({
       kind: 'CONTEXT_REF', ref: { kind: 'ITEM', id: 'postgresql-advanced-types' },
     });
+    expect(resolveOrdinalReference('Ý thứ hai là gì?', state)).toEqual({
+      kind: 'CONTEXT_REF', ref: { kind: 'ITEM', id: 'postgresql-advanced-types' },
+    });
     expect(resolveOrdinalReference('Sửa tiếp lộ trình vừa tạo', state)).toEqual({
       kind: 'ACTIVE_TARGET', target: { planId: id(77), observedRevision: 3 },
     });

@@ -42,4 +42,35 @@ describe('Learning reconciliation snapshots', () => {
       data: { items: [{ orderId: 'order-1', userId: 'learner-1', pathId: 'path-1', manifest, entitlementSources: [{ sourceLineId: 'line-1' }] }] },
     });
   });
+
+  it('PAY-02: reports hasPriorActiveSource when the enrollment has another active entitlement source outside the Path order', async () => {
+    const findSources = vi.fn()
+      .mockResolvedValueOnce([{
+        sourceId: 'order-1', sourceLineId: 'line-1', courseVersionId: 'version-v1', revokedAt: null,
+        enrollmentId: 'enr-1',
+        enrollment: { id: 'enr-1', orderId: null, userId: 'learner-1', courseId: 'content-1', courseVersionId: 'version-v1', revokedAt: null },
+      }])
+      .mockResolvedValueOnce([{
+        enrollmentId: 'enr-1', sourceType: 'LEGACY_ORDER', sourceId: 'legacy-1',
+      }]);
+    const prisma = {
+      creatorPathEnrollmentManifest: {
+        findMany: vi.fn().mockResolvedValue([{
+          sourceOrderId: 'order-1', userId: 'learner-1', pathId: 'path-1', pathRevision: 2,
+          pathFingerprint: 'fp', manifest: { entries: [] },
+        }]),
+      },
+      enrollmentEntitlementSource: { findMany: findSources },
+    };
+
+    const result = await new ReconciliationController(prisma as never).getCreatorPathOrderSnapshot({
+      headers: { 'x-trace-id': 'trace-prior' },
+      query: { orderIds: 'order-1' },
+    } as never);
+
+    expect(result.data?.items[0]?.entitlementSources[0]).toMatchObject({
+      sourceLineId: 'line-1',
+      hasPriorActiveSource: true,
+    });
+  });
 });

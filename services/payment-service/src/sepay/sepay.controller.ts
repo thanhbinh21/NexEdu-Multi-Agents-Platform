@@ -263,15 +263,23 @@ export class SePayController {
         return { status: 'ALREADY_CONFIRMED' };
       }
 
-      if (current.productType === 'COURSE' && current.courseId) {
+      if ((current.productType === 'COURSE' && current.courseId) || (current.productType === 'CREATOR_PATH' && current.creatorPathId)) {
         const completedOrder = await tx.order.findFirst({
-          where: {
-            id: { not: current.id },
-            userId: current.userId,
-            productType: 'COURSE',
-            courseId: current.courseId,
-            status: 'COMPLETED',
-          },
+          where: current.productType === 'COURSE'
+            ? {
+                id: { not: current.id },
+                userId: current.userId,
+                productType: 'COURSE',
+                courseId: current.courseId,
+                status: 'COMPLETED',
+              }
+            : {
+                id: { not: current.id },
+                userId: current.userId,
+                productType: 'CREATOR_PATH',
+                creatorPathId: current.creatorPathId,
+                status: 'COMPLETED',
+              },
           select: { id: true },
         });
         if (completedOrder) {
@@ -336,15 +344,23 @@ export class SePayController {
           failureReason: null,
         },
       });
-      if (current.productType === 'COURSE' && current.courseId) {
+      if ((current.productType === 'COURSE' && current.courseId) || (current.productType === 'CREATOR_PATH' && current.creatorPathId)) {
         const pendingOrders = await tx.order.findMany({
-          where: {
-            id: { not: current.id },
-            userId: current.userId,
-            productType: 'COURSE',
-            courseId: current.courseId,
-            status: 'PENDING',
-          },
+          where: current.productType === 'COURSE'
+            ? {
+                id: { not: current.id },
+                userId: current.userId,
+                productType: 'COURSE',
+                courseId: current.courseId,
+                status: 'PENDING',
+              }
+            : {
+                id: { not: current.id },
+                userId: current.userId,
+                productType: 'CREATOR_PATH',
+                creatorPathId: current.creatorPathId,
+                status: 'PENDING',
+              },
           select: { id: true, status: true },
         });
         for (const pendingOrder of pendingOrders) {
@@ -405,41 +421,55 @@ export class SePayController {
     }
 
     if (webhook.accountNumber !== config.accountNumber) {
-      await this.prisma.paymentWebhookAudit.create({
-        data: {
-          provider: 'sepay', providerTransactionId: webhook.transactionId, signatureValid: true,
-          outcome: 'ACCOUNT_MISMATCH', payload: webhook.raw as Prisma.InputJsonObject,
-        },
-      });
-      await recordPaymentReconciliationItem(this.prisma, {
-        provider: 'sepay',
-        providerTransactionId: webhook.transactionId,
-        paymentCode: webhook.orderCode,
-        amount: webhook.amount,
-        currency: config.currency,
-        reason: 'ACCOUNT_MISMATCH',
-        payload: webhook.raw as Prisma.InputJsonObject,
-      }).catch(() => logger.error({ traceId }, 'SePay account mismatch reconciliation record failed'));
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          await tx.paymentWebhookAudit.create({
+            data: {
+              provider: 'sepay', providerTransactionId: webhook.transactionId, signatureValid: true,
+              outcome: 'ACCOUNT_MISMATCH', payload: webhook.raw as Prisma.InputJsonObject,
+            },
+          });
+          await recordPaymentReconciliationItem(tx, {
+            provider: 'sepay',
+            providerTransactionId: webhook.transactionId,
+            paymentCode: webhook.orderCode,
+            amount: webhook.amount,
+            currency: config.currency,
+            reason: 'ACCOUNT_MISMATCH',
+            payload: webhook.raw as Prisma.InputJsonObject,
+          });
+        });
+      } catch {
+        logger.error({ errorCode: 'SEPAY_RECONCILIATION_PERSIST_FAILED', outcome: 'ACCOUNT_MISMATCH', traceId }, 'SePay account mismatch reconciliation persist failed');
+        return response(res, 503, 'Chưa lưu được ngoại lệ thanh toán để đối soát. Hệ thống sẽ thử xử lý lại.', null, traceId);
+      }
       return acknowledgeSePay(res);
     }
 
     const order = await this.prisma.order.findUnique({ where: { paymentCode: webhook.orderCode } });
     if (!order) {
-      await this.prisma.paymentWebhookAudit.create({
-        data: {
-          provider: 'sepay', providerTransactionId: webhook.transactionId, signatureValid: true,
-          outcome: 'ORDER_NOT_FOUND', payload: webhook.raw as Prisma.InputJsonObject,
-        },
-      });
-      await recordPaymentReconciliationItem(this.prisma, {
-        provider: 'sepay',
-        providerTransactionId: webhook.transactionId,
-        paymentCode: webhook.orderCode,
-        amount: webhook.amount,
-        currency: config.currency,
-        reason: 'UNMATCHED_PROVIDER_TRANSACTION',
-        payload: webhook.raw as Prisma.InputJsonObject,
-      }).catch(() => logger.error({ traceId }, 'SePay unmatched reconciliation record failed'));
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          await tx.paymentWebhookAudit.create({
+            data: {
+              provider: 'sepay', providerTransactionId: webhook.transactionId, signatureValid: true,
+              outcome: 'ORDER_NOT_FOUND', payload: webhook.raw as Prisma.InputJsonObject,
+            },
+          });
+          await recordPaymentReconciliationItem(tx, {
+            provider: 'sepay',
+            providerTransactionId: webhook.transactionId,
+            paymentCode: webhook.orderCode,
+            amount: webhook.amount,
+            currency: config.currency,
+            reason: 'UNMATCHED_PROVIDER_TRANSACTION',
+            payload: webhook.raw as Prisma.InputJsonObject,
+          });
+        });
+      } catch {
+        logger.error({ errorCode: 'SEPAY_RECONCILIATION_PERSIST_FAILED', outcome: 'ORDER_NOT_FOUND', traceId }, 'SePay unmatched reconciliation persist failed');
+        return response(res, 503, 'Chưa lưu được ngoại lệ thanh toán để đối soát. Hệ thống sẽ thử xử lý lại.', null, traceId);
+      }
       return acknowledgeSePay(res);
     }
 

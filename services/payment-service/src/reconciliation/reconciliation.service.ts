@@ -46,9 +46,12 @@ type CreatorPathEntitlementSnapshot = {
     sourceLineId: string;
     courseVersionId: string | null;
     revokedAt: string | null;
+    hasPriorActiveSource?: boolean;
     enrollment: { userId: string; courseId: string; courseVersionId: string | null; revokedAt: string | null };
   }>;
 };
+
+export type ReconciliationScanCursor = { createdAt: string; id: string };
 
 type CreatorPathPaymentOrder = {
   id: string;
@@ -150,15 +153,28 @@ export class ReconciliationService {
     };
   }
 
-  async scan(traceId: string, limit = 1000) {
-    return (await this.scanWithScope(traceId, limit)).result;
+  async scan(traceId: string, limit = 1000, cursor?: ReconciliationScanCursor) {
+    return (await this.scanWithScope(traceId, limit, cursor)).result;
   }
 
-  private async scanWithScope(traceId: string, limit = 1000) {
+  private async scanWithScope(traceId: string, limit = 1000, cursor?: ReconciliationScanCursor) {
     const effectiveLimit = Math.min(Math.max(limit, 1), 5_000);
+    const cursorDate = cursor ? new Date(cursor.createdAt) : null;
+    const validCursor = cursor && cursorDate && Number.isFinite(cursorDate.getTime()) && cursor.id.trim().length > 0
+      ? { createdAt: cursorDate, id: cursor.id.trim() }
+      : null;
     const orders = await this.prisma.order.findMany({
-      where: { productType: { in: ['COURSE', 'CREATOR_PATH'] }, status: { in: ['COMPLETED', 'REFUNDED'] } },
-      orderBy: { createdAt: 'asc' },
+      where: {
+        productType: { in: ['COURSE', 'CREATOR_PATH'] },
+        status: { in: ['COMPLETED', 'REFUNDED'] },
+        ...(validCursor ? {
+          OR: [
+            { createdAt: { gt: validCursor.createdAt } },
+            { createdAt: validCursor.createdAt, id: { gt: validCursor.id } },
+          ],
+        } : {}),
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: effectiveLimit + 1,
       select: {
         id: true,
@@ -178,10 +194,15 @@ export class ReconciliationService {
         status: true,
         paidAt: true,
         providerTransactionId: true,
+        createdAt: true,
       },
     });
     const truncated = orders.length > effectiveLimit;
     const scannedOrders = orders.slice(0, effectiveLimit);
+    const lastScannedOrder = scannedOrders.at(-1);
+    const nextCursor: ReconciliationScanCursor | null = truncated && lastScannedOrder?.createdAt
+      ? { createdAt: lastScannedOrder.createdAt.toISOString(), id: lastScannedOrder.id }
+      : null;
     const courseOrders = scannedOrders.filter((order) => order.productType === 'COURSE');
     const creatorPathOrders = scannedOrders.filter((order) => order.productType === 'CREATOR_PATH') as CreatorPathPaymentOrder[];
 
@@ -672,6 +693,7 @@ export class ReconciliationService {
       checkedOrders: scannedOrders.length,
       effectiveLimit,
       truncated,
+      nextCursor,
       checkedEnrollments: learningEnrollments.length,
       checkedSignals: courseSignals.length,
       checkedCreatorPathOrders: creatorPathOrders.length,
@@ -918,6 +940,12 @@ function serializePaymentOrder(order: {
   };
 }
 
+function isPathFixedOrder(order: CreatorPathPaymentOrder, learning: CreatorPathEntitlementSnapshot): boolean {
+  const quote = asRecord(order.purchaseManifest);
+  const manifest = asRecord(learning.manifest);
+  return quote.pricingModel === 'PATH_FIXED' || manifest.pricingModel === 'PATH_FIXED';
+}
+
 function matchesCreatorPathManifest(order: CreatorPathPaymentOrder, learning: CreatorPathEntitlementSnapshot): boolean {
   const quote = asRecord(order.purchaseManifest);
   const manifest = asRecord(learning.manifest);
@@ -928,31 +956,57 @@ function matchesCreatorPathManifest(order: CreatorPathPaymentOrder, learning: Cr
     || manifest.pathFingerprint !== quote.pathFingerprint || manifest.sourceOrderId !== order.id
     || entries.length !== order.lines.length) return false;
 
+  const isPathFixed = isPathFixedOrder(order, learning);
   const expectedSourceLineIds = new Set<string>();
   for (const line of order.lines) {
     const entry = entries.find((candidate) => candidate.contentId === line.contentId
       && candidate.requestedCourseVersionId === line.courseVersionId);
     if (!entry) return false;
     const source = asRecord(entry.source);
+    if (isPathFixed) {
+      if (entry.accessAtPurchase !== 'GRANTED'
+        || source.kind !== 'PATH_ORDER' || source.id !== order.id || source.lineId !== line.lineId
+        || typeof entry.learnedCourseVersionId !== 'string' || !entry.learnedCourseVersionId.trim()) return false;
+      expectedSourceLineIds.add(line.lineId);
+      continue;
+    }
     if (line.accessAtQuote === 'ALREADY_OWNED') {
       if (entry.accessAtPurchase !== 'ALREADY_OWNED' || source.kind === 'PATH_ORDER') return false;
       continue;
     }
     if (line.accessAtQuote !== 'NEW' || entry.accessAtPurchase !== 'GRANTED'
-      || source.kind !== 'PATH_ORDER' || source.id !== order.id || typeof source.lineId !== 'string') return false;
+      || source.kind !== 'PATH_ORDER' || source.id !== order.id || source.lineId !== line.lineId) return false;
     expectedSourceLineIds.add(source.lineId);
   }
-  return expectedSourceLineIds.size === order.lines.filter((line) => line.accessAtQuote === 'NEW').length
+  const expectedCount = isPathFixed
+    ? order.lines.length
+    : order.lines.filter((line) => line.accessAtQuote === 'NEW').length;
+  return expectedSourceLineIds.size === expectedCount
     && learning.entitlementSources.every((source) => expectedSourceLineIds.has(source.sourceLineId));
 }
 
 function hasMissingActivePathEntitlements(order: CreatorPathPaymentOrder, learning: CreatorPathEntitlementSnapshot): boolean {
-  for (const line of order.lines.filter((candidate) => candidate.accessAtQuote === 'NEW')) {
+  const isPathFixed = isPathFixedOrder(order, learning);
+  const manifest = asRecord(learning.manifest);
+  const manifestEntries = Array.isArray(manifest.entries) ? manifest.entries.map(asRecord) : [];
+  const linesToCheck = isPathFixed
+    ? order.lines
+    : order.lines.filter((candidate) => candidate.accessAtQuote === 'NEW');
+  for (const line of linesToCheck) {
     const source = learning.entitlementSources.find((candidate) => candidate.sourceLineId === line.lineId);
     if (!source || source.revokedAt || source.enrollment.revokedAt
-      || source.courseVersionId !== line.courseVersionId
-      || source.enrollment.userId !== order.userId || source.enrollment.courseId !== line.contentId
-      || source.enrollment.courseVersionId !== line.courseVersionId) return true;
+      || source.enrollment.userId !== order.userId || source.enrollment.courseId !== line.contentId) return true;
+    const mayPreservePriorPin = isPathFixed && (line.accessAtQuote === 'ALREADY_OWNED' || source.hasPriorActiveSource === true);
+    if (mayPreservePriorPin) {
+      const manifestEntry = manifestEntries.find((candidate) => candidate.contentId === line.contentId
+        && candidate.requestedCourseVersionId === line.courseVersionId);
+      const learnedCourseVersionId = typeof manifestEntry?.learnedCourseVersionId === 'string' ? manifestEntry.learnedCourseVersionId : null;
+      if (!source.courseVersionId
+        || source.enrollment.courseVersionId !== source.courseVersionId
+        || (learnedCourseVersionId !== null && source.courseVersionId !== learnedCourseVersionId)) return true;
+    } else if (source.courseVersionId !== line.courseVersionId || source.enrollment.courseVersionId !== line.courseVersionId) {
+      return true;
+    }
   }
   return false;
 }

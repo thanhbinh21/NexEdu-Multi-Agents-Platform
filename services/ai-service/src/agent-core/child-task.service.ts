@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
+import { logger } from '@lms/logger';
 import { serviceBodyHash } from '@lms/nestjs-common';
 import {
   resolveStudyCount, type AiStudyPlanV1, aiUnifiedCancelV1Schema, aiUnifiedTaskRefV1Schema, childTaskBindingV1Schema,
@@ -355,9 +357,16 @@ export class ChildTaskService {
     const timer = setInterval(() => {
       if (!renewal) renewal = renew().catch(() => controller.abort()).finally(() => { renewal = undefined; });
     }, Math.max(200, Math.floor(policy.leaseMs / 3)));
+    const execStartMs = performance.now();
+    const queueWaitMs = child.createdAt instanceof Date ? Math.max(0, Date.now() - child.createdAt.getTime()) : null;
+    let contextCheckMs = 0;
+    let cpmDurationMs = 0;
+    let finishDurationMs = 0;
     try {
+      const ctxStart = performance.now();
       const packet = await this.runtime.assertPacketCurrent(asActor(child), child.parentRun.contextPacket, signal);
       const routeSet = await this.runtime.routeConsentFor(child.parentRun, 'KNOWLEDGE_SYNTHESIS');
+      contextCheckMs = Math.round(performance.now() - ctxStart);
       const parsedBinding = childTaskBindingV1Schema.parse(child.binding);
       const buildIntent = (studyFollowUp: boolean) => analysisIntent(
         child.parentRun,
@@ -380,10 +389,32 @@ export class ChildTaskService {
       // A queued task may have reserved the previous combined prompt before rollout.
       if (followUp && child.inputHash !== serviceBodyHash(intent.messages)) intent = buildIntent(false);
       if (child.allocation.requestHash !== serviceBodyHash(intent) || child.inputHash !== serviceBodyHash(intent.messages)) throw operatorError('STALE_TASK');
+      const cpmStart = performance.now();
       const view = await this.runtime.cpm.submitUnifiedInference('ai-service', intent, ['ai:companion:use'], signal,
         { taskId: child.id, revision: child.revision, workflowEpoch: child.workflowEpoch, leaseToken: child.leaseToken });
+      cpmDurationMs = Math.round(performance.now() - cpmStart);
+      const finishStart = performance.now();
       if (signal.aborted) await this.recover(job, child);
       else await this.finish(job, child, view);
+      finishDurationMs = Math.round(performance.now() - finishStart);
+      logger.info({
+        event: 'ai.child.stage_timing',
+        traceId: child.id,
+        childId: child.id,
+        parentRunId: child.parentRunId,
+        jobId: job.jobId,
+        deliveryRevision: job.deliveryRevision,
+        writerGeneration: child.writerGeneration,
+        leaseToken: child.leaseToken,
+        requestId: child.allocation.providerRequestId ?? null,
+        queueWaitMs,
+        contextCheckMs,
+        cpmDurationMs,
+        finishDurationMs,
+        totalExecMs: Math.round(performance.now() - execStartMs),
+        aborted: signal.aborted,
+        outcome: view?.status ?? 'UNKNOWN',
+      }, 'AI child execution stage timing');
     } catch (error) {
       if ((error as { code?: string })?.code === 'CAPACITY_WAIT' && Date.now() < child.deadlineAt.getTime()) await this.defer(job, child);
       else await this.recover(job, child);
