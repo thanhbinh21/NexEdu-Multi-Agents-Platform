@@ -40,6 +40,31 @@ type CreatorPathOrderSnapshot = {
 export class ReconciliationController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Get('order-effects')
+  @InternalScopes('learning:reconciliation:read')
+  async getOrderEffects(@Req() request: Request) {
+    const traceId = readHeaderValue(request.headers['x-trace-id']);
+    const { orderId, eventId } = request.query;
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+    if (typeof orderId !== 'string' || typeof eventId !== 'string' || !uuid.test(orderId) || !uuid.test(eventId)) {
+      return { success: false, code: 400, message: 'Invalid order or event ID', data: null, trace_id: traceId };
+    }
+
+    // Primary orderId alone cannot see a secondary or subsequently revoked grant.
+    const [primary, sources, manifest, dlq] = await Promise.all([
+      this.prisma.enrollment.findUnique({ where: { orderId }, select: { revokedAt: true } }),
+      this.prisma.enrollmentEntitlementSource.findMany({
+        where: { sourceType: { in: ['LEGACY_ORDER', 'PATH_ORDER'] }, sourceId: orderId },
+        select: { revokedAt: true, enrollment: { select: { revokedAt: true } } },
+      }),
+      this.prisma.creatorPathEnrollmentManifest.findUnique({ where: { requestKey: orderId }, select: { id: true } }),
+      this.prisma.failedEvent.findFirst({ where: { eventId, consumerId: 'learning-service.enrollment-creator' }, select: { id: true } }),
+    ]);
+    const revoked = primary?.revokedAt || sources.some(source => source.revokedAt || source.enrollment.revokedAt);
+    const state = revoked ? 'REVOKED' : primary || sources.length || manifest ? 'RECORDED' : dlq ? 'DLQ' : 'MISSING';
+    return { success: true, code: 200, message: 'Order effect evidence', data: { orderId, eventId, state }, trace_id: traceId };
+  }
+
   @Get('enrollments')
   @InternalScopes('learning:reconciliation:read')
   async getEnrollmentSnapshot(@Req() request: Request): Promise<ApiResponse<{ items: EnrollmentSnapshot[] } | null>> {

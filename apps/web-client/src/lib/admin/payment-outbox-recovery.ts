@@ -1,4 +1,4 @@
-import type { PaymentOutboxReasonCode } from '@/app/actions/admin/dlq';
+import type { AdminOrderEntitlementReadbackDto, PaymentOutboxReasonCode } from '@/app/actions/admin/dlq';
 
 export type DlqTabParam = 'events' | 'payment-outbox' | 'learning-outbox';
 
@@ -37,6 +37,15 @@ export function isOrderEntitlementTopic(topic: string): boolean {
   return topic === 'payment.order.completed' || topic === 'payment.creator-path.order.completed.v1';
 }
 
+export function describeOutboxTopic(topic: string): string {
+  if (topic === 'payment.order.completed') return 'Hoàn tất đơn khóa học';
+  if (topic === 'payment.creator-path.order.completed.v1') return 'Hoàn tất đơn lộ trình Creator';
+  if (topic === 'payment.earning.available.v1') return 'Thu nhập khả dụng';
+  if (topic === 'payment.payout.requested.v1') return 'Yêu cầu rút tiền';
+  if (topic === 'payment.payout.status-changed.v1') return 'Thay đổi trạng thái rút tiền';
+  return 'Sự kiện Payment';
+}
+
 export function describeRequeueDialogTitle(topic: string): string {
   if (topic === 'payment.order.completed') return 'Đưa lại sự kiện cấp quyền khóa học';
   if (topic === 'payment.creator-path.order.completed.v1') return 'Đưa lại sự kiện cấp quyền lộ trình Creator';
@@ -44,6 +53,50 @@ export function describeRequeueDialogTitle(topic: string): string {
   if (topic === 'payment.payout.requested.v1') return 'Đưa lại thông báo yêu cầu rút tiền';
   if (topic === 'payment.payout.status-changed.v1') return 'Đưa lại thông báo thay đổi trạng thái rút tiền';
   return 'Đưa lại sự kiện Payment Outbox';
+}
+
+export function describeExpectedConsumer(consumerId: string): string {
+  if (consumerId === 'learning-service.enrollment-creator') return 'Learning · ghi danh';
+  if (consumerId === 'payment-service.earnings-writer') return 'Payment · ghi thu nhập';
+  if (consumerId === 'notification-service.events.v1') return 'Thông báo';
+  return 'Hệ thống xử lý liên quan';
+}
+
+export function hasInconsistentPaymentEntitlementReadback(
+  productType: string,
+  orderId: string,
+  readback: AdminOrderEntitlementReadbackDto,
+): boolean {
+  if (readback.orderId !== orderId) return true;
+  if (readback.creatorPathManifest?.sourceOrderId && readback.creatorPathManifest.sourceOrderId !== orderId) return true;
+  if (productType === 'COURSE' && (
+    readback.creatorPathManifest !== null
+    || readback.entitlementSources.some((source) => source.sourceType === 'PATH_ORDER')
+    || (!readback.courseEntitlement && readback.entitlementSources.length > 0)
+  )) return true;
+  if (productType === 'CREATOR_PATH' && readback.entitlementSources.some((source) => source.sourceType !== 'PATH_ORDER')) return true;
+  if (readback.entitlementSources.some((source) => source.courseVersionId !== source.enrollmentCourseVersionId)) return true;
+  if (productType === 'COURSE' && readback.courseEntitlement && readback.entitlementSources.some((source) => (
+    source.enrollmentCourseId !== readback.courseEntitlement?.courseId
+    || source.enrollmentStatus !== readback.courseEntitlement?.status
+    || source.enrollmentCourseVersionId !== readback.courseEntitlement?.courseVersionId
+  ))) return true;
+  return false;
+}
+
+export function paymentEntitlementOutcome(
+  productType: string, orderId: string, readback?: AdminOrderEntitlementReadbackDto | null,
+): 'UNVERIFIED' | 'REVOKED' | 'ACTIVE' {
+  if (!readback || readback.orderId !== orderId) return 'UNVERIFIED';
+  const { courseEntitlement, creatorPathManifest, entitlementSources } = readback;
+  if (courseEntitlement?.status === 'REVOKED'
+    || entitlementSources.some(source => source.revokedAt || source.enrollmentStatus === 'REVOKED')) return 'REVOKED';
+  if (hasInconsistentPaymentEntitlementReadback(productType, orderId, readback)) return 'UNVERIFIED';
+  if (productType === 'COURSE' && courseEntitlement?.status === 'ACTIVE' && courseEntitlement.courseVersionId) return 'ACTIVE';
+  if (productType === 'CREATOR_PATH' && creatorPathManifest?.sourceOrderId === orderId
+    && creatorPathManifest.entryCount > 0 && creatorPathManifest.entryCount === entitlementSources.length
+    && entitlementSources.every(source => source.enrollmentStatus === 'ACTIVE' && source.courseVersionId)) return 'ACTIVE';
+  return 'UNVERIFIED';
 }
 
 export const REASON_CODE_LABELS: Record<PaymentOutboxReasonCode, string> = {
@@ -72,33 +125,78 @@ export function describeIneligibleReason(code: string | null | undefined): strin
   return INELIGIBLE_LABELS[code] ?? 'Sự kiện chưa đủ điều kiện khôi phục. Hãy kiểm tra lại trạng thái từng chặng.';
 }
 
-export function pendingCommandStorageKey(outboxId: string, failureVersion: number): string {
-  return `nexedu:payment-outbox-cmd:${outboxId}:v${failureVersion}`;
+export function pendingCommandStorageKey(actorId: string, outboxId: string, failureVersion: number): string {
+  return `nexedu:payment-outbox-cmd:${actorId}:${outboxId}:v${failureVersion}`;
 }
 
-export function readStoredPendingCommandId(outboxId: string, failureVersion: number): string | null {
+export interface StoredPendingPaymentOutboxCommand {
+  commandId: string;
+  reasonCode: PaymentOutboxReasonCode;
+  intentFingerprint: string;
+}
+
+export async function fingerprintPendingPaymentOutboxCommand(input: {
+  actorId: string;
+  outboxId: string;
+  failureVersion: number;
+  reasonCode: PaymentOutboxReasonCode;
+  reason: string;
+}): Promise<string> {
+  const canonical = JSON.stringify([
+    input.actorId,
+    input.outboxId,
+    input.failureVersion,
+    input.reasonCode,
+    input.reason.trim(),
+  ]);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function readStoredPendingCommand(
+  actorId: string,
+  outboxId: string,
+  failureVersion: number,
+): StoredPendingPaymentOutboxCommand | null {
   if (typeof window === 'undefined') return null;
   try {
-    const val = window.sessionStorage.getItem(pendingCommandStorageKey(outboxId, failureVersion));
-    return val && val.trim().length > 0 ? val.trim() : null;
+    const raw = window.sessionStorage.getItem(pendingCommandStorageKey(actorId, outboxId, failureVersion));
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<StoredPendingPaymentOutboxCommand>;
+    if (
+      typeof value.commandId !== 'string' || !value.commandId.trim()
+      || typeof value.reasonCode !== 'string' || !Object.prototype.hasOwnProperty.call(REASON_CODE_LABELS, value.reasonCode)
+      || typeof value.intentFingerprint !== 'string' || !/^[a-f0-9]{64}$/i.test(value.intentFingerprint)
+    ) return null;
+    return {
+      commandId: value.commandId.trim(),
+      reasonCode: value.reasonCode as PaymentOutboxReasonCode,
+      intentFingerprint: value.intentFingerprint,
+    };
   } catch {
     return null;
   }
 }
 
-export function storePendingCommandId(outboxId: string, failureVersion: number, commandId: string): void {
-  if (typeof window === 'undefined') return;
+export function storePendingCommand(
+  actorId: string,
+  outboxId: string,
+  failureVersion: number,
+  command: StoredPendingPaymentOutboxCommand,
+): boolean {
+  if (typeof window === 'undefined') return false;
   try {
-    window.sessionStorage.setItem(pendingCommandStorageKey(outboxId, failureVersion), commandId);
+    window.sessionStorage.setItem(pendingCommandStorageKey(actorId, outboxId, failureVersion), JSON.stringify(command));
+    return true;
   } catch {
-    // sessionStorage unavailable
+    return false;
   }
 }
 
-export function clearPendingCommandId(outboxId: string, failureVersion: number): void {
+export function clearPendingCommand(actorId: string, outboxId: string, failureVersion: number): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.removeItem(pendingCommandStorageKey(outboxId, failureVersion));
+    window.sessionStorage.removeItem(pendingCommandStorageKey(actorId, outboxId, failureVersion));
   } catch {
     // sessionStorage unavailable
   }

@@ -1,3 +1,4 @@
+import { Prisma } from '../../src/generated/prisma/index.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const database = vi.hoisted(() => ({
@@ -36,7 +37,6 @@ import {
   enqueuePaymentCompletedOutbox,
   OutboxRecoveryError,
   prunePublishedPaymentOutboxPayloads,
-  requeuePaymentOutbox,
   requeuePaymentOutboxCommand,
   startPaymentOutboxWorker,
   stopPaymentOutboxWorker,
@@ -434,77 +434,6 @@ describe('payment completed outbox dedupe', () => {
   });
 });
 
-describe('Payment outbox owner requeue', () => {
-  it('requeues a failed order event only after confirming the owner order is completed', async () => {
-    const outboxId = 'outbox-failed-1';
-    const outboxEvent = {
-      id: outboxId,
-      topic: 'payment.order.completed',
-      payload: event,
-      status: 'FAILED',
-    };
-    const orderFindUnique = vi.fn().mockResolvedValue({ status: 'COMPLETED' });
-    const updateMany = vi.fn().mockResolvedValue({ count: 1 });
-    const prisma = {
-      outboxEvent: { findUnique: vi.fn().mockResolvedValue(outboxEvent), updateMany },
-      order: { findUnique: orderFindUnique },
-    };
-
-    await expect(requeuePaymentOutbox(prisma as never, outboxId, 'admin-1', 'Restore confirmed order event'))
-      .resolves.toEqual({ id: outboxId, status: 'PENDING', topic: 'payment.order.completed' });
-    expect(orderFindUnique).toHaveBeenCalledWith({
-      where: { id: event.order_id },
-      select: { status: true },
-    });
-    expect(updateMany).toHaveBeenCalledWith({
-      where: { id: outboxId, status: 'FAILED' },
-      data: { status: 'PENDING', retryCount: 0, nextAttemptAt: expect.any(Date), lastError: 'MANUAL_REQUEUE' },
-    });
-  });
-
-  it('does not requeue when the owner order no longer satisfies the event precondition', async () => {
-    const outboxId = 'outbox-failed-1';
-    const updateMany = vi.fn();
-    const prisma = {
-      outboxEvent: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: outboxId,
-          topic: 'payment.order.completed',
-          payload: event,
-          status: 'FAILED',
-        }),
-        updateMany,
-      },
-      order: { findUnique: vi.fn().mockResolvedValue({ status: 'PENDING' }) },
-    };
-
-    await expect(requeuePaymentOutbox(prisma as never, outboxId, 'admin-1', 'Restore confirmed order event'))
-      .rejects.toThrow('OUTBOX_DOMAIN_PRECONDITION_FAILED');
-    expect(updateMany).not.toHaveBeenCalled();
-  });
-
-  it('uses a failed-status compare-and-set so concurrent manual requeues cannot both succeed', async () => {
-    const outboxId = 'outbox-failed-1';
-    const updateMany = vi.fn().mockResolvedValue({ count: 0 });
-    const prisma = {
-      outboxEvent: {
-        findUnique: vi.fn().mockResolvedValue({
-          id: outboxId,
-          topic: 'payment.order.completed',
-          payload: event,
-          status: 'FAILED',
-        }),
-        updateMany,
-      },
-      order: { findUnique: vi.fn().mockResolvedValue({ status: 'COMPLETED' }) },
-    };
-
-    await expect(requeuePaymentOutbox(prisma as never, outboxId, 'admin-1', 'Restore confirmed order event'))
-      .rejects.toThrow('OUTBOX_NOT_FAILED');
-    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: outboxId, status: 'FAILED' } }));
-  });
-});
-
 describe('published payment outbox payload TTL', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -649,6 +578,65 @@ describe('R3 requeuePaymentOutboxCommand durability, CAS and idempotency', () =>
   const outboxId = '44444444-4444-4444-8444-444444444444';
   const commandId = '66666666-6666-4666-8666-666666666666';
 
+  const command = {
+    outboxId, actorId: 'admin-1', commandId, expectedFailureVersion: 1,
+    reasonCode: 'BROKER_RECOVERED' as const, reason: 'Restore confirmed order event',
+  };
+  const order = {
+    id: event.order_id, productType: 'COURSE', status: 'COMPLETED', userId: event.user_id,
+    instructorId: event.instructor_id, courseId: event.course_id, courseVersionId: event.course_version_id,
+    amount: new Prisma.Decimal(250000), currency: 'VND', paymentCode: event.payment_reference,
+    providerTransactionId: event.provider_transaction_id, paidAt: new Date(event.paid_at),
+    revenueSharePct: new Prisma.Decimal('0.7'), platformFeePct: new Prisma.Decimal('0.3'),
+  };
+
+  it.each([
+    ['wrong learner', { userId: 'other' }],
+    ['wrong pin', { courseVersionId: 'another-version' }],
+    ['wrong amount', { amount: new Prisma.Decimal(500) }],
+    ['wrong transaction', { providerTransactionId: 'other' }],
+    ['not completed', { status: 'PENDING' }],
+  ])('rejects an otherwise valid completion with %s', async (_, override) => {
+    const prisma = makePrisma({ order: { ...order, ...override } });
+    await expect(requeuePaymentOutboxCommand(prisma as never, command)).rejects.toMatchObject({ statusCode: 409 });
+    expect(prisma.tx.outboxEvent.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses to infer missing access from a response for another order', async () => {
+    database.fetchWithTimeout.mockResolvedValueOnce(Response.json({
+      success: true, data: { items: [], orderId: 'another', eventId: outboxId, state: 'MISSING' },
+    }));
+    await expect(requeuePaymentOutboxCommand(makePrisma() as never, command))
+      .rejects.toMatchObject({ code: 'LEARNING_OWNER_UNAVAILABLE' });
+  });
+
+  it('routes consumer failures to Learning rather than requeueing the entire order', async () => {
+    database.fetchWithTimeout.mockResolvedValueOnce(Response.json({
+      success: true, data: { orderId: event.order_id, eventId: outboxId, state: 'DLQ' },
+    }));
+    const prisma = makePrisma();
+    await expect(requeuePaymentOutboxCommand(prisma as never, command)).rejects.toMatchObject({ code: 'LEARNING_DLQ_PRESENT' });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('requires the matching provider receipt, even if order has a reference', async () => {
+    const prisma = makePrisma({ receipts: 0 });
+    await expect(requeuePaymentOutboxCommand(prisma as never, command)).rejects.toMatchObject({ statusCode: 409 });
+    expect(prisma.tx.outboxEvent.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('respects automatic retry ownership below the terminal threshold', async () => {
+    const prisma = makePrisma({ row: baseOutbox({ retryCount: 1 }) });
+    await expect(requeuePaymentOutboxCommand(prisma as never, command)).rejects.toMatchObject({ statusCode: 409 });
+    expect(prisma.tx.outboxEvent.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects CAS loss without issuing a receipt', async () => {
+    const prisma = makePrisma({ updateCount: 0 });
+    await expect(requeuePaymentOutboxCommand(prisma as never, command)).rejects.toMatchObject({ code: 'OUTBOX_CAS_CONFLICT' });
+    expect(prisma.tx.outboxRecoveryCommand.create).not.toHaveBeenCalled();
+  });
+
   function baseOutbox(overrides: Record<string, unknown> = {}) {
     return {
       id: outboxId,
@@ -673,6 +661,7 @@ describe('R3 requeuePaymentOutboxCommand durability, CAS and idempotency', () =>
     row?: Record<string, unknown> | null;
     prior?: Record<string, unknown> | null;
     order?: Record<string, unknown> | null;
+    receipts?: number;
     pendingRecon?: number;
     unknownAttempts?: number;
     updateCount?: number;
@@ -699,8 +688,9 @@ describe('R3 requeuePaymentOutboxCommand durability, CAS and idempotency', () =>
         }),
       },
       order: {
-        findUnique: vi.fn(async () => overrides.order === undefined ? { status: 'COMPLETED', providerTransactionId: 'tx-1' } : overrides.order),
+        findUnique: vi.fn(async () => overrides.order === undefined ? order : overrides.order),
       },
+      paymentProviderTransaction: { count: vi.fn(async () => overrides.receipts ?? 1) },
       paymentReconciliationItem: {
         count: vi.fn(async () => overrides.pendingRecon ?? 0),
       },
@@ -733,7 +723,7 @@ describe('R3 requeuePaymentOutboxCommand durability, CAS and idempotency', () =>
     vi.clearAllMocks();
     vi.stubEnv('INTERNAL_SERVICE_SECRET', 'test-internal-secret');
     database.writeAuditLog.mockResolvedValue(true);
-    database.fetchWithTimeout.mockImplementation(async () => Response.json({ success: true, data: { items: [] } }));
+    database.fetchWithTimeout.mockImplementation(async () => Response.json({ success: true, data: { orderId: event.order_id, eventId: outboxId, state: 'MISSING' } }));
   });
 
   afterEach(() => {
@@ -827,7 +817,7 @@ describe('R3 requeuePaymentOutboxCommand durability, CAS and idempotency', () =>
 
   it('fails closed on Learning owner state (ACTIVE, REVOKED, UNAVAILABLE) before opening Payment TX', async () => {
     database.fetchWithTimeout.mockResolvedValueOnce(Response.json({
-      success: true, data: { items: [{ orderId: event.order_id, revokedAt: null }] },
+      success: true, data: { orderId: event.order_id, eventId: outboxId, state: 'RECORDED' },
     }));
     const prismaActive = makePrisma();
     await expect(requeuePaymentOutboxCommand(prismaActive as never, {
@@ -837,7 +827,7 @@ describe('R3 requeuePaymentOutboxCommand durability, CAS and idempotency', () =>
     expect(prismaActive.$transaction).not.toHaveBeenCalled();
 
     database.fetchWithTimeout.mockResolvedValueOnce(Response.json({
-      success: true, data: { items: [{ orderId: event.order_id, revokedAt: '2026-12-19T00:00:00.000Z' }] },
+      success: true, data: { orderId: event.order_id, eventId: outboxId, state: 'REVOKED' },
     }));
     const prismaRevoked = makePrisma();
     await expect(requeuePaymentOutboxCommand(prismaRevoked as never, {

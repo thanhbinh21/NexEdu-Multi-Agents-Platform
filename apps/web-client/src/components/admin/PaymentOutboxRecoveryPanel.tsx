@@ -29,16 +29,22 @@ import { SoftSelect } from '@/components/ui/soft-select';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
+import { useAppSelector } from '@/lib/redux/hooks';
 import {
-  clearPendingCommandId,
+  clearPendingCommand,
+  describeExpectedConsumer,
   describeIneligibleReason,
+  describeOutboxTopic,
   describeRequeueDialogTitle,
+  fingerprintPendingPaymentOutboxCommand,
   formatNextAttempt,
   formatOutboxAge,
+  hasInconsistentPaymentEntitlementReadback,
+  paymentEntitlementOutcome,
   isOrderEntitlementTopic,
   REASON_CODE_LABELS,
-  readStoredPendingCommandId,
-  storePendingCommandId,
+  readStoredPendingCommand,
+  storePendingCommand,
 } from '@/lib/admin/payment-outbox-recovery';
 import { cn } from '@/lib/utils';
 
@@ -55,11 +61,19 @@ interface PaymentOutboxRecoveryPanelProps {
 }
 
 export function PaymentOutboxRecoveryPanel({
+  ...props
+}: PaymentOutboxRecoveryPanelProps) {
+  const actorId = useAppSelector((state) => state.auth.user?.id);
+  return <PaymentOutboxRecoveryPanelForActor key={actorId || 'unresolved'} actorId={actorId} {...props} />;
+}
+
+function PaymentOutboxRecoveryPanelForActor({
+  actorId,
   initialOutboxId = '',
   initialOrderId = '',
   initialTraceId = '',
   onRecovered,
-}: PaymentOutboxRecoveryPanelProps) {
+}: PaymentOutboxRecoveryPanelProps & { actorId?: string }) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialOutboxId || initialOrderId || initialTraceId ? 'ALL' : 'FAILED');
   const [topicFilter, setTopicFilter] = useState('');
   const [searchInput, setSearchInput] = useState(initialOutboxId || initialOrderId || initialTraceId);
@@ -84,6 +98,7 @@ export function PaymentOutboxRecoveryPanel({
 
   // Selected case detail
   const [selectedId, setSelectedId] = useState<string | null>(initialOutboxId || null);
+  const selectedRef = useRef(selectedId);
   const [caseData, setCaseData] = useState<AdminPaymentOutboxCaseDto | null>(null);
   const [loadingCase, setLoadingCase] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -95,6 +110,7 @@ export function PaymentOutboxRecoveryPanel({
   const [reason, setReason] = useState('');
   const [busyRequeue, setBusyRequeue] = useState(false);
   const [pendingCmdId, setPendingCmdId] = useState<string | null>(null);
+  const [pendingCmdFingerprint, setPendingCmdFingerprint] = useState<string | null>(null);
   const [httpUncertain, setHttpUncertain] = useState(false);
   const [polling, setPolling] = useState(false);
   const pollTimerRef = useRef<number | null>(null);
@@ -103,6 +119,11 @@ export function PaymentOutboxRecoveryPanel({
   const loadList = useCallback(async (opts?: { cursor?: string; lockAsOf?: string; resetWindow?: boolean }) => {
     setLoadingList(true);
     setListError(null);
+    if (!actorId) {
+      setLoadingList(false);
+      setListError('Phiên đăng nhập chưa sẵn sàng. Hãy tải lại trang.');
+      return;
+    }
     const trimmed = searchInput.trim();
     const res = await searchAdminPaymentOutboxAction({
       status: statusFilter,
@@ -111,7 +132,7 @@ export function PaymentOutboxRecoveryPanel({
       limit: 25,
       cursor: opts?.cursor,
       asOf: opts?.resetWindow ? undefined : opts?.lockAsOf,
-    });
+    }, actorId);
     if (res.success && res.data) {
       setItems(res.data.items);
       setTotal(res.data.total);
@@ -122,27 +143,42 @@ export function PaymentOutboxRecoveryPanel({
       setItems([]);
       setTotal(null);
       setNextCursor(null);
-      setListError(res.code === 403 ? 'Bạn không có quyền xem Payment Outbox (cần quyền ops.recovery).' : res.message || 'Chưa tải được danh sách Payment Outbox.');
+      setListError(res.code === 403
+        ? 'Bạn không có quyền xem Payment Outbox (cần quyền ops.recovery).'
+        : res.code === 409
+          ? 'Phiên đăng nhập đã thay đổi. Hãy tải lại trang trước khi tiếp tục.'
+          : 'Chưa tải được danh sách Payment Outbox.');
     }
     setLoadingList(false);
-  }, [searchInput, searchKind, statusFilter, topicFilter]);
+  }, [actorId, searchInput, searchKind, statusFilter, topicFilter]);
 
   useEffect(() => {
     void loadList({ resetWindow: true });
   }, [loadList]);
 
   const loadCase = useCallback(async (outboxId: string, silent = false) => {
+    if (!actorId) return {
+      detail: null,
+      detailError: 'Phiên đăng nhập chưa sẵn sàng. Hãy tải lại trang.',
+      dlqEvents: [],
+      dlqError: 'Chưa xác định được trạng thái DLQ từ Learning.',
+      entitlement: null,
+      entitlementError: null,
+    } satisfies AdminPaymentOutboxCaseDto;
     if (!silent) setLoadingCase(true);
-    const result = await getAdminPaymentOutboxCaseAction(outboxId);
+    const result = await getAdminPaymentOutboxCaseAction(outboxId, actorId);
+    if (selectedRef.current !== outboxId) return result;
     setCaseData(result);
     if (!silent) setLoadingCase(false);
     if (result.detail) {
-      const stored = readStoredPendingCommandId(outboxId, result.detail.outbox.failureVersion ?? 0);
-      setPendingCmdId(stored);
-      if (!stored) setHttpUncertain(false);
+      const stored = readStoredPendingCommand(actorId, outboxId, result.detail.outbox.failureVersion ?? 0);
+      setPendingCmdId(stored?.commandId ?? null);
+      setPendingCmdFingerprint(stored?.intentFingerprint ?? null);
+      if (stored) setReasonCode(stored.reasonCode);
+      else setHttpUncertain(false);
     }
     return result;
-  }, []);
+  }, [actorId]);
 
   useEffect(() => {
     if (selectedId) {
@@ -170,18 +206,21 @@ export function PaymentOutboxRecoveryPanel({
   }
 
   async function handleFinanceLookup() {
+    if (!actorId) return;
     setFinanceBusy(true);
     setFinanceError(null);
     setFinanceMatches(null);
     const res = await lookupAdminPaymentOutboxByFinanceRefAction({
       paymentCode: financePaymentCode || undefined,
       providerTransactionId: financeProviderTxId || undefined,
-    });
+    }, actorId);
     setFinanceBusy(false);
     if (!res.success || !res.data) {
       setFinanceError(res.code === 403
         ? 'Tài khoản không có quyền tra cứu mã tài chính (cần finance.reconcile).'
-        : res.message || 'Chưa tra cứu được mã tham chiếu.');
+        : res.code === 409
+          ? 'Phiên đăng nhập đã thay đổi. Hãy tải lại trang trước khi tiếp tục.'
+          : 'Chưa tra cứu được mã tham chiếu. Kiểm tra thông tin rồi thử lại.');
       return;
     }
     setFinanceMatches(res.data.matches);
@@ -195,6 +234,17 @@ export function PaymentOutboxRecoveryPanel({
     setPolling(false);
   }
 
+  function selectOutbox(id: string) {
+    if (busyRequeue || selectedRef.current === id) return;
+    selectedRef.current = id;
+    stopPolling();
+    setReason('');
+    setDialogOpen(false);
+    setCaseData(null);
+    setStatusMessage('');
+    setSelectedId(id);
+  }
+
   function startPostRecoveryPolling(outboxId: string, isOrderTopic: boolean) {
     stopPolling();
     setPolling(true);
@@ -203,17 +253,22 @@ export function PaymentOutboxRecoveryPanel({
     const tick = async () => {
       attempts += 1;
       const snapshot = await loadCase(outboxId, true);
+      if (selectedRef.current !== outboxId) return;
       const outboxStatus = snapshot.detail?.outbox.status;
-      const entStatus = snapshot.entitlement?.courseEntitlement?.status
-        ?? (snapshot.entitlement?.creatorPathManifest ? 'ACTIVE' : null);
-      const done = (outboxStatus === 'PUBLISHED' && (!isOrderTopic || entStatus === 'ACTIVE'))
+      const order = snapshot.detail?.order;
+      const entStatus = order && paymentEntitlementOutcome(order.productType, order.id, snapshot.entitlement);
+      const done = (outboxStatus === 'PUBLISHED' && (!isOrderTopic || entStatus === 'ACTIVE' || entStatus === 'REVOKED'))
         || outboxStatus === 'FAILED';
       if (done) {
         stopPolling();
         if (outboxStatus === 'PUBLISHED' && (!isOrderTopic || entStatus === 'ACTIVE')) {
-          setStatusMessage('Sự kiện đã phát và hậu điều kiện đã được xác minh.');
+          setStatusMessage(isOrderTopic
+            ? 'Đã phát sự kiện. Hệ thống ghi danh đã ghi nhận quyền học đang hoạt động.'
+            : 'Đã phát sự kiện. Chưa xác nhận người dùng đã nhận thông báo.');
         } else if (outboxStatus === 'FAILED') {
           setStatusMessage('Sự kiện quay lại trạng thái FAILED. Hãy kiểm tra lỗi mới nhất.');
+        } else if (outboxStatus === 'PUBLISHED' && entStatus === 'REVOKED') {
+          setStatusMessage('Sự kiện đã phát, nhưng quyền học đang bị thu hồi. Không phát lại sự kiện; chuyển sang kiểm tra quyền tại Learning.');
         }
         return;
       }
@@ -229,13 +284,15 @@ export function PaymentOutboxRecoveryPanel({
   }
 
   async function handleCheckPendingCommand() {
-    if (!pendingCmdId || !selectedId || !caseData?.detail) return;
+    if (!actorId || !pendingCmdId || !selectedId || !caseData?.detail) return;
     setBusyRequeue(true);
-    const res = await getAdminPaymentOutboxCommandAction(pendingCmdId);
+    const res = await getAdminPaymentOutboxCommandAction(pendingCmdId, actorId);
     setBusyRequeue(false);
-    if (res.success && res.data) {
-      clearPendingCommandId(selectedId, caseData.detail.outbox.failureVersion ?? 0);
+    if (res.success && res.data && res.data.commandId === pendingCmdId && res.data.outboxId === selectedId
+      && res.data.expectedFailureVersion === caseData.detail.outbox.failureVersion) {
+      clearPendingCommand(actorId, selectedId, caseData.detail.outbox.failureVersion ?? 0);
       setPendingCmdId(null);
+      setPendingCmdFingerprint(null);
       setHttpUncertain(false);
       setStatusMessage(`Biên nhận lệnh gốc đã được ghi nhận (${res.data.resultingStatus}). Đang đọc lại trạng thái các chặng.`);
       toast('success', 'Đã tìm thấy biên nhận lệnh gốc');
@@ -248,20 +305,54 @@ export function PaymentOutboxRecoveryPanel({
       setStatusMessage('Chưa ghi nhận biên nhận lệnh gốc. Bạn có thể gửi lại với cùng mã lệnh để bảo đảm không lặp.');
       toast('info', 'Chưa tìm thấy biên nhận lệnh gốc', 'Có thể thử gửi lại với đúng cùng mã lệnh.');
     } else {
-      toast('error', 'Chưa kiểm tra được biên nhận lệnh', res.message || 'Vui lòng thử lại.');
+      toast('error', 'Chưa kiểm tra được biên nhận lệnh', res.code === 403
+        ? 'Bạn không có quyền xem biên nhận lệnh gốc.'
+        : res.code === 409
+          ? 'Phiên đăng nhập đã thay đổi. Hãy tải lại trang trước khi tiếp tục.'
+          : 'Hãy thử đọc lại trạng thái sau.');
     }
   }
 
   async function handleConfirmRequeue() {
     const detail = caseData?.detail;
-    if (!detail) return false;
+    if (!detail || !actorId || !canRequeue || detail.outbox.id !== selectedRef.current) return false;
     const outboxId = detail.outbox.id;
     const failureVersion = detail.outbox.failureVersion ?? 0;
     const trimmedReason = reason.trim();
     if (trimmedReason.length < 10) return false;
 
     const commandId = pendingCmdId ?? crypto.randomUUID();
-    storePendingCommandId(outboxId, failureVersion, commandId);
+    let intentFingerprint: string;
+    try {
+      intentFingerprint = await fingerprintPendingPaymentOutboxCommand({
+        actorId,
+        outboxId,
+        failureVersion,
+        reasonCode,
+        reason: trimmedReason,
+      });
+    } catch {
+      setStatusMessage('Không thể lưu dấu đối chiếu lệnh trong phiên này. Thao tác chưa được gửi; hãy thử lại khi kết nối bảo mật đã sẵn sàng.');
+      return false;
+    }
+
+    if (pendingCmdId) {
+      if (!pendingCmdFingerprint || pendingCmdFingerprint !== intentFingerprint) {
+        setStatusMessage('Lệnh đang chờ chỉ có thể gửi lại với đúng nhóm nguyên nhân và lý do ban đầu. Hãy tra biên nhận lệnh gốc trước.');
+        return false;
+      }
+    } else {
+      const stored = storePendingCommand(actorId, outboxId, failureVersion, {
+        commandId,
+        reasonCode,
+        intentFingerprint,
+      });
+      if (!stored) {
+        setStatusMessage('Trình duyệt không lưu được mã đối chiếu lệnh. Thao tác chưa được gửi; hãy bật lưu trữ phiên cho trang này rồi thử lại.');
+        return false;
+      }
+      setPendingCmdFingerprint(intentFingerprint);
+    }
     setPendingCmdId(commandId);
     setBusyRequeue(true);
 
@@ -272,29 +363,35 @@ export function PaymentOutboxRecoveryPanel({
         expectedFailureVersion: failureVersion,
         reasonCode,
         reason: trimmedReason,
-      });
+      }, actorId);
       if (!res.success || !res.data) {
-        if (res.code >= 500 || res.code === 0) {
+        if (res.code >= 500 || res.code === 0 || (pendingCmdId && res.code === 409)) {
           setHttpUncertain(true);
           setStatusMessage('Mất xác nhận HTTP khi gửi lệnh. Không tạo lệnh mới — hãy bấm Tra biên nhận lệnh gốc.');
           toast('error', 'Chưa xác nhận được phản hồi', 'Hãy tra cứu biên nhận lệnh gốc trước khi gửi lại.');
           return false;
         }
-        clearPendingCommandId(outboxId, failureVersion);
+        clearPendingCommand(actorId, outboxId, failureVersion);
         setPendingCmdId(null);
+        setPendingCmdFingerprint(null);
         setHttpUncertain(false);
-        setStatusMessage(res.message || 'Lệnh khôi phục bị từ chối.');
-        toast('error', 'Không đưa lại hàng đợi được', res.message || 'Vui lòng kiểm tra trạng thái.');
+        setStatusMessage(res.code === 409
+          ? 'Trạng thái hoặc điều kiện khôi phục đã thay đổi. Hãy kiểm tra lại đơn và quyền học.'
+          : 'Lệnh khôi phục bị từ chối. Hãy tải lại trạng thái và kiểm tra điều kiện trước khi thử lại.');
+        toast('error', 'Không đưa lại hàng đợi được', res.code === 409
+          ? 'Hãy kiểm tra trạng thái mới nhất trước khi thao tác.'
+          : 'Hãy kiểm tra điều kiện khôi phục và tải lại trạng thái trước khi thử lại.');
         await loadCase(outboxId);
         return false;
       }
 
-      clearPendingCommandId(outboxId, failureVersion);
+      clearPendingCommand(actorId, outboxId, failureVersion);
       setPendingCmdId(null);
+      setPendingCmdFingerprint(null);
       setHttpUncertain(false);
       setReason('');
       const auditNote = res.data.receipt.auditDelivered === false
-        ? ' Biên nhận Payment đã bền vững (bản sao audit Auth đang chờ đồng bộ).'
+        ? ' Đã lưu biên nhận. Cần đối chiếu bản sao nhật ký quản trị.'
         : '';
       setStatusMessage(
         `${res.data.duplicate ? 'Trả lại biên nhận gốc: lệnh đã được chấp nhận trước đó.' : 'Đã nhận lệnh đưa sự kiện trở lại hàng đợi.'}${auditNote}`,
@@ -318,10 +415,31 @@ export function PaymentOutboxRecoveryPanel({
   const outboxInList = selectedId ? items.some((row) => row.id === selectedId) : true;
   const detail = caseData?.detail ?? null;
   const learningBlocked = Boolean(caseData?.entitlementError);
+  const orderReadback = caseData?.entitlement;
+  const inconsistentEntitlement = Boolean(detail?.order && orderReadback
+    && hasInconsistentPaymentEntitlementReadback(detail.order.productType, detail.order.id, orderReadback));
+  const hasExistingEntitlementSource = Boolean(orderReadback?.entitlementSources.length);
+  const activeEntitlement = caseData?.entitlement?.courseEntitlement?.status === 'ACTIVE'
+    || Boolean(caseData?.entitlement?.creatorPathManifest);
+  const revokedEntitlement = detail?.order && paymentEntitlementOutcome(detail.order.productType, detail.order.id, orderReadback) === 'REVOKED';
+  const requeueBlockMessage = learningBlocked
+      ? 'Chưa xác minh được quyền học tại Learning. Tạm khóa phát lại để tránh trùng hiệu ứng.'
+      : inconsistentEntitlement
+        ? 'Bằng chứng quyền học không khớp giữa đơn và nguồn ghi danh. Tạm khóa phát lại để kiểm tra.'
+        : revokedEntitlement
+          ? 'Quyền học đang bị thu hồi. Chuyển sang kiểm tra quyền, không phát lại sự kiện.'
+          : hasExistingEntitlementSource || activeEntitlement
+            ? 'Đã có nguồn quyền học hoặc hậu điều kiện. Không phát lại sự kiện này.'
+            : detail?.outbox.status !== 'FAILED'
+              ? 'Chỉ bản ghi FAILED đủ điều kiện mới có thể được đưa lại hàng đợi.'
+              : null;
   const canRequeue = Boolean(
-    detail
+    actorId
+    && detail
+    && detail.outbox.id === selectedId
+    && detail.outbox.status === 'FAILED'
     && detail.outbox.eligibleForRequeue
-    && (!isOrderEntitlementTopic(detail.outbox.topic) || (!learningBlocked && caseData?.entitlement?.courseEntitlement?.status !== 'ACTIVE' && caseData?.entitlement?.courseEntitlement?.status !== 'REVOKED'))
+    && (!isOrderEntitlementTopic(detail.outbox.topic) || (!learningBlocked && !inconsistentEntitlement && !hasExistingEntitlementSource && !activeEntitlement && !revokedEntitlement))
   );
 
   return (
@@ -451,9 +569,9 @@ export function PaymentOutboxRecoveryPanel({
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => setSelectedId(ev.id)}
+                          onClick={() => selectOutbox(ev.id)}
                         >
-                          {ev.topic} ({ev.status}) · {ev.id.slice(0, 8)}
+                          {describeOutboxTopic(ev.topic)} ({ev.status}) · {ev.id.slice(0, 8)}
                         </Button>
                       ))}
                     </div>
@@ -504,7 +622,7 @@ export function PaymentOutboxRecoveryPanel({
                   return (
                     <TableRow key={item.id} className={cn(selected && 'bg-primary/5')}>
                       <TableCell className="text-xs">
-                        <p className="font-mono font-semibold break-all">{item.topic}</p>
+                        <p className="font-semibold">{describeOutboxTopic(item.topic)}</p>
                         <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
                           <span className="font-mono">{item.id.slice(0, 8)}</span>
                           <button
@@ -535,7 +653,7 @@ export function PaymentOutboxRecoveryPanel({
                           type="button"
                           size="sm"
                           variant={selected ? 'default' : 'outline'}
-                          onClick={() => setSelectedId(item.id)}
+                          onClick={() => selectOutbox(item.id)}
                         >
                           {selected ? 'Đang xem' : 'Kiểm tra'}
                         </Button>
@@ -597,7 +715,7 @@ export function PaymentOutboxRecoveryPanel({
             <div className="space-y-3 text-xs">
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/70 pb-3">
                 <div className="min-w-0">
-                  <p className="font-mono font-semibold break-all">{detail.outbox.topic}</p>
+                  <p className="font-semibold">{describeOutboxTopic(detail.outbox.topic)}</p>
                   <p className="font-mono text-[11px] text-muted-foreground break-all">{detail.outbox.id}</p>
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     Phiên bản lỗi: <strong>v{detail.outbox.failureVersion ?? 0}</strong> · Quan sát lúc {new Date(detail.observedAt).toLocaleTimeString('vi-VN')}
@@ -619,7 +737,7 @@ export function PaymentOutboxRecoveryPanel({
               <section className="rounded-xl border border-border/70 p-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-semibold">1. Đơn hàng &amp; bằng chứng tiền</h3>
-                  <Badge variant="outline">payment-service</Badge>
+                  <Badge variant="outline">Payment</Badge>
                 </div>
                 {detail.order ? (
                   <>
@@ -644,7 +762,7 @@ export function PaymentOutboxRecoveryPanel({
               <section className="rounded-xl border border-border/70 p-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-semibold">2. Phát sự kiện (Outbox)</h3>
-                  <Badge variant="outline">payment-service</Badge>
+                  <Badge variant="outline">Payment</Badge>
                 </div>
                 <p>
                   <StatusBadge status={detail.outbox.status} size="sm" /> · Bộ đếm lỗi: <strong>{detail.outbox.attemptCount}</strong>
@@ -662,8 +780,13 @@ export function PaymentOutboxRecoveryPanel({
               <section className="rounded-xl border border-border/70 p-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-semibold">3. Consumer &amp; Kafka DLQ</h3>
-                  <Badge variant="outline">learning-service</Badge>
+                  <Badge variant="outline">Learning</Badge>
                 </div>
+                {detail.outbox.expectedConsumers.length > 0 && (
+                  <p className="text-muted-foreground">
+                    Consumer dự kiến: {detail.outbox.expectedConsumers.map(describeExpectedConsumer).join(', ')}
+                  </p>
+                )}
                 {caseData?.dlqError ? (
                   <p className="text-amber-800">Chưa xác định ({caseData.dlqError})</p>
                 ) : caseData && caseData.dlqEvents.length > 0 ? (
@@ -683,7 +806,7 @@ export function PaymentOutboxRecoveryPanel({
               <section className="rounded-xl border border-border/70 p-3 space-y-1">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-semibold">4. Quyền học thực tế</h3>
-                  <Badge variant="outline">learning-service</Badge>
+                  <Badge variant="outline">Learning</Badge>
                 </div>
                 {!isOrderEntitlementTopic(detail.outbox.topic) ? (
                   <p className="text-muted-foreground">Sự kiện thông báo tài chính — không trực tiếp cấp quyền học.</p>
@@ -693,10 +816,13 @@ export function PaymentOutboxRecoveryPanel({
                   <p>
                     Khóa học: <StatusBadge status={caseData.entitlement.courseEntitlement.status} size="sm" />
                     {' '}· Phiên bản: <span className="font-mono">{caseData.entitlement.courseEntitlement.courseVersionId?.slice(0, 8) || '—'}</span>
+                    {caseData.entitlement.courseEntitlement.status === 'REVOKED' && <span className="block text-amber-800">Quyền học bị thu hồi; phát lại sự kiện đã gửi không khôi phục quyền.</span>}
                   </p>
                 ) : caseData?.entitlement?.creatorPathManifest ? (
-                  <p className="text-emerald-800">
-                    Manifest lộ trình đã tồn tại (rev {caseData.entitlement.creatorPathManifest.pathRevision}, {caseData.entitlement.creatorPathManifest.entryCount} mục).
+                  <p>
+                    Lộ trình phiên bản {caseData.entitlement.creatorPathManifest.pathRevision} có {caseData.entitlement.creatorPathManifest.entryCount} mục.
+                    {revokedEntitlement ? ' Có nguồn quyền bị thu hồi.' : detail.order && paymentEntitlementOutcome(detail.order.productType, detail.order.id, orderReadback) === 'ACTIVE'
+                      ? ' Đã ghi nhận các nguồn quyền đang hoạt động.' : ' Chưa xác minh đủ quyền cho từng mục.'}
                   </p>
                 ) : (
                   <p className="text-muted-foreground">Chưa ghi nhận quyền học cho đơn hàng này.</p>
@@ -709,6 +835,12 @@ export function PaymentOutboxRecoveryPanel({
                   <p className="flex items-start gap-1.5 text-amber-900">
                     <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                     <span>{describeIneligibleReason(detail.outbox.ineligibleReasonCode)}</span>
+                  </p>
+                )}
+                {requeueBlockMessage && !detail.outbox.ineligibleReasonCode && (
+                  <p className="flex items-start gap-1.5 text-amber-900">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{requeueBlockMessage}</span>
                   </p>
                 )}
                 {pendingCmdId && (
@@ -742,7 +874,7 @@ export function PaymentOutboxRecoveryPanel({
               <section className="rounded-xl border border-border/70 p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-semibold">5. Lịch sử lệnh khôi phục ({detail.recoveryCommands.length})</h3>
-                  <Badge variant="outline">payment-service</Badge>
+                  <Badge variant="outline">Payment</Badge>
                 </div>
                 {detail.recoveryCommands.length === 0 ? (
                   <p className="text-muted-foreground">Chưa có lệnh khôi phục thủ công nào.</p>
@@ -754,7 +886,6 @@ export function PaymentOutboxRecoveryPanel({
                           <span className="font-mono font-semibold">{cmd.reasonCode} · v{cmd.expectedFailureVersion}</span>
                           <span className="text-[10px] text-muted-foreground">{new Date(cmd.createdAt).toLocaleString('vi-VN')}</span>
                         </div>
-                        <p className="text-muted-foreground">{cmd.reason || '—'}</p>
                         <p className="text-[10px] text-muted-foreground">
                           {cmd.previousStatus} → {cmd.resultingStatus}
                           {cmd.auditDelivered === false ? ' · Chờ đồng bộ bản sao audit Auth' : ''}
@@ -781,7 +912,7 @@ export function PaymentOutboxRecoveryPanel({
         title={detail ? describeRequeueDialogTitle(detail.outbox.topic) : 'Xác nhận đưa lại sự kiện'}
         message={
           detail
-            ? `Owner: payment-service · Topic: ${detail.outbox.topic} · Phiên bản lỗi: v${detail.outbox.failureVersion ?? 0}. Thao tác này chỉ đưa sự kiện trở lại hàng đợi phát, không chuyển tiền lại.`
+            ? `Phụ trách: Payment · Sự kiện: ${describeOutboxTopic(detail.outbox.topic)} · Phiên bản lỗi: v${detail.outbox.failureVersion ?? 0}. Thao tác này chỉ đưa sự kiện trở lại hàng đợi phát, không chuyển tiền lại.`
             : ''
         }
         confirmLabel="Xác nhận đưa lại hàng đợi"

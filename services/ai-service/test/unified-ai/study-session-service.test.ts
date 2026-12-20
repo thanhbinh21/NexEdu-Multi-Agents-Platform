@@ -643,18 +643,35 @@ describe('Study session command journal', () => {
     expect(afterAiDeep.explanation).toContain('B-Tree duy trì thứ tự khóa');
     expect(afterAiDeep.currentAnswer?.aiAnalysis).toContain('Phân tích sâu');
 
-    // Deterministic FINISH completes cleanly into SUMMARY with 0 extra provider calls
-    const completedSummary = await service.finish(actor, convId, storedSession.id, {
+    const reloadedQ3 = await service.next(actor, convId, storedSession.id, {
       schemaVersion: 2,
       requestId: randomUUID(),
       expectedRevision: afterAiDeep.revision,
       questionId: afterAiDeep.question!.id,
+      selfExplanation: 'Mình nhầm với file nhị phân, còn B-Tree giữ thứ tự để truy vấn phạm vi.',
+    });
+    expect(reloadedQ3.stage).toBe('QUESTION');
+    expect(reloadedQ3).not.toHaveProperty('selfExplanations');
+    expect(storedSession.studyState.selfExplanations).toContainEqual(expect.objectContaining({
+      questionId: afterAiDeep.question!.id,
+      note: 'Mình nhầm với file nhị phân, còn B-Tree giữ thứ tự để truy vấn phạm vi.',
+    }));
+
+    // Deterministic FINISH completes cleanly into SUMMARY with 0 extra provider calls
+    const completedSummary = await service.finish(actor, convId, storedSession.id, {
+      schemaVersion: 2,
+      requestId: randomUUID(),
+      expectedRevision: reloadedQ3.revision,
+      questionId: reloadedQ3.question!.id,
     });
     expect(completedSummary.status).toBe('COMPLETED');
     expect(completedSummary.stage).toBe('SUMMARY');
     expect(completedSummary.summary).toContain('2/5');
     expect(completedSummary.summary).toContain('SQL LEFT JOIN');
     expect(completedSummary.summary).toContain('B-Tree Index');
+    expect(completedSummary.summary).toContain('Mình nhầm với file nhị phân, còn B-Tree giữ thứ tự để truy vấn phạm vi.');
+    expect(completedSummary.summary).toContain('chưa tự động chấm lại hay xác nhận đã hiểu');
+    expect(completedSummary.summary).toContain('1/2');
     expect(completedSummary.quizSummary).toMatchObject({
       targetCount: 5, answeredCount: 2, correctCount: 1, wrongCount: 1, unansweredCount: 3,
       reviewItems: [{

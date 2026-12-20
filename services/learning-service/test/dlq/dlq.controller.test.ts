@@ -85,6 +85,24 @@ describe('Learning DLQ owner replay', () => {
     kafkaConsumerMock.handleCreatorPathOrderCompletedEvent.mockResolvedValue('PATH_ENTITLEMENT_GRANTED');
   });
 
+  it('finds enrollment signals by their order/curriculum dedupe key, including legacy keys', async () => {
+    const orderId = '11111111-1111-4111-8111-111111111111';
+    const prefix = 'learning.enrollment.created:' + orderId;
+    prisma.enrollmentEntitlementSource.findMany = vi.fn().mockResolvedValue([]);
+    prisma.outboxEvent = { findMany: vi.fn().mockResolvedValue([]) };
+    const res = await controller.getOrderEntitlementReadback({ ...request(), params: { orderId } });
+    expect(res.success).toBe(true);
+    expect(prisma.outboxEvent.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        OR: [
+          { topic: 'learning.enrollment.created', dedupeKey: prefix },
+          { topic: 'learning.enrollment.created', dedupeKey: { startsWith: prefix + ':' } },
+          { topic: 'learning.path.enrolled.v1', dedupeKey: 'learning.path.enrolled.v1:' + orderId },
+        ],
+      },
+    }));
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     prisma.$transaction.mockImplementation(async (callback: (tx: any) => unknown) => callback(prisma));

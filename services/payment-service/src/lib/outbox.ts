@@ -15,7 +15,8 @@ import {
 } from '@lms/kafka-client';
 import { logger } from '@lms/logger';
 import { hashEvidence, internalHeaders, recordOwnerOutboxPublishFailure } from '@lms/nestjs-common';
-import { randomUUID } from 'node:crypto';
+import { buildCreatorPathCompletedEvent, buildPaymentCompletedEvent } from './payment-completion.js';
+import type { Order } from '../generated/prisma/index.js';
 import { writeAuditLog } from './audit.js';
 import { fetchWithTimeout } from './http.js';
 import { refreshPaymentOutboxMetrics } from '../observability/outbox-metrics.js';
@@ -23,6 +24,10 @@ import { Prisma, type PrismaClient } from '../generated/prisma/index.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 
 const MAX_ATTEMPTS = 3;
+
+export function isTerminalPaymentFailure(row: { status: string; retryCount: number }): boolean {
+  return row.status === 'FAILED' && row.retryCount >= MAX_ATTEMPTS;
+}
 const POLL_INTERVAL_MS = Number(process.env.OUTBOX_POLL_INTERVAL_MS || 5_000);
 const BATCH_SIZE = Number(process.env.OUTBOX_BATCH_SIZE || 20);
 const CLAIM_LEASE_MS = 60_000;
@@ -529,32 +534,22 @@ export function startPaymentOutboxWorker(prisma: PrismaService): Promise<void> {
 const LEARNING_SERVICE_URL = (process.env.LEARNING_SERVICE_URL || 'http://localhost:3006').replace(/\/$/, '');
 const INTERNAL_HTTP_TIMEOUT_MS = Number(process.env.INTERNAL_HTTP_TIMEOUT_MS) || 3_000;
 
-async function precheckLearningEntitlementForOutbox(
-  topic: string,
-  orderId: string,
-  traceId?: string,
-): Promise<'MISSING' | 'ACTIVE' | 'REVOKED' | 'UNAVAILABLE'> {
+async function precheckLearningEntitlementForOutbox(orderId: string, eventId: string, traceId?: string) {
   if (!process.env.INTERNAL_SERVICE_SECRET) return 'UNAVAILABLE';
-  const endpoint = topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED
-    ? `/internal/reconciliation/creator-path-orders?orderIds=${encodeURIComponent(orderId)}`
-    : `/internal/reconciliation/enrollments?orderIds=${encodeURIComponent(orderId)}`;
+  const params = new URLSearchParams({ orderId, eventId });
   try {
-    const response = await fetchWithTimeout(`${LEARNING_SERVICE_URL}${endpoint}`, {
+    const response = await fetchWithTimeout(`${LEARNING_SERVICE_URL}/internal/reconciliation/order-effects?${params}`, {
       method: 'GET',
       headers: { ...internalHeaders('payment-service', traceId), Accept: 'application/json' },
     }, INTERNAL_HTTP_TIMEOUT_MS);
     if (!response.ok) return 'UNAVAILABLE';
-    const body = await response.json() as { success?: unknown; data?: { items?: Array<Record<string, unknown>> } };
-    if (body.success !== true || !Array.isArray(body.data?.items)) return 'UNAVAILABLE';
-    const item = body.data.items.find((row) => row.orderId === orderId);
-    if (!item) return 'MISSING';
-    if (topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED) {
-      const sources = Array.isArray(item.entitlementSources) ? item.entitlementSources as Array<{ revokedAt?: string | null; enrollment?: { revokedAt?: string | null } }> : [];
-      if (sources.some((s) => Boolean(s.revokedAt) || Boolean(s.enrollment?.revokedAt))) return 'REVOKED';
-      return 'ACTIVE';
+    const body = await response.json() as { success?: unknown; data?: { orderId?: unknown; eventId?: unknown; state?: unknown } };
+    const data = body.data;
+    if (body.success !== true || data?.orderId !== orderId || data.eventId !== eventId) return 'UNAVAILABLE';
+    switch (data.state) {
+      case 'MISSING': case 'RECORDED': case 'REVOKED': case 'DLQ': return data.state;
+      default: return 'UNAVAILABLE';
     }
-    if (item.revokedAt) return 'REVOKED';
-    return 'ACTIVE';
   } catch {
     return 'UNAVAILABLE';
   }
@@ -569,7 +564,6 @@ export interface RequeuePaymentOutboxCommandInput {
   reasonCode: OutboxRecoveryReasonCode;
   reason: string;
   traceId?: string;
-  skipLearningCheck?: boolean;
 }
 
 export interface OutboxRecoveryCommandReceipt {
@@ -590,6 +584,24 @@ export interface OutboxRecoveryCommandReceipt {
   auditDelivered: boolean | null;
   traceId: string | null;
   createdAt: Date;
+}
+
+// Reconstruct from the immutable purchase, never from the current Catalog.
+export async function matchesPaidOrder(
+  db: Prisma.TransactionClient,
+  order: Order,
+  topic: string,
+  payload: Record<string, unknown>,
+): Promise<boolean> {
+  if (!order.paidAt || !order.providerTransactionId || order.status !== 'COMPLETED') return false;
+  if (topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED ? order.productType !== 'CREATOR_PATH' : order.productType !== 'COURSE') return false;
+  const expected = topic === TOPICS.CREATOR_PATH_ORDER_COMPLETED
+    ? await buildCreatorPathCompletedEvent(db, order, order.providerTransactionId)
+    : buildPaymentCompletedEvent(order, order.providerTransactionId);
+  // Early producers omitted the optional ratios. Compare them whenever supplied.
+  if (payload.instructor_share_ratio === undefined) delete expected.instructor_share_ratio;
+  if (payload.platform_fee_ratio === undefined) delete expected.platform_fee_ratio;
+  return hashEvidence(expected) === hashEvidence(payload);
 }
 
 export async function requeuePaymentOutboxCommand(
@@ -633,19 +645,21 @@ export async function requeuePaymentOutboxCommand(
   }
   const preParsed = validatePaymentOutboxPayload(candidate.topic, candidate.payload);
   const preEventKey = preParsed.success ? getOutboxEventKey(candidate.topic, preParsed.data as unknown as Record<string, unknown>) : null;
-  if (!input.skipLearningCheck
-    && candidate.status === 'FAILED'
+  if (candidate.status === 'FAILED'
     && candidate.failureVersion === input.expectedFailureVersion
     && candidate.payloadPrunedAt === null
     && preParsed.success
     && preEventKey
     && !financeNotificationTopics.has(candidate.topic)) {
-    const entitlementState = await precheckLearningEntitlementForOutbox(candidate.topic, preEventKey, input.traceId);
+    const entitlementState = await precheckLearningEntitlementForOutbox(preEventKey, candidate.id, input.traceId);
     if (entitlementState === 'UNAVAILABLE') {
       throw new OutboxRecoveryError(503, 'LEARNING_OWNER_UNAVAILABLE', 'Chưa đọc được trạng thái quyền học từ Learning. Hãy thử lại sau.');
     }
-    if (entitlementState === 'ACTIVE') {
-      throw new OutboxRecoveryError(409, 'POSTCONDITION_ALREADY_SATISFIED', 'Quyền học cho đơn hàng này đã được cấp hoạt động. Không cần phát lại sự kiện.');
+    if (entitlementState === 'DLQ') {
+      throw new OutboxRecoveryError(409, 'LEARNING_DLQ_PRESENT', 'Đã có sự kiện lỗi ở bước cấp quyền. Hãy kiểm tra sự kiện đó trước.');
+    }
+    if (entitlementState === 'RECORDED') {
+      throw new OutboxRecoveryError(409, 'POSTCONDITION_ALREADY_SATISFIED', 'Đã có dữ liệu cấp quyền cho đơn này. Hãy đối chiếu quyền hiện tại trước khi xử lý.');
     }
     if (entitlementState === 'REVOKED') {
       throw new OutboxRecoveryError(409, 'ENTITLEMENT_REVOKED', 'Quyền học đang ở trạng thái thu hồi. Hãy chuyển bộ phận nghiệp vụ kiểm tra.');
@@ -676,8 +690,12 @@ export async function requeuePaymentOutboxCommand(
       if (event.status !== 'FAILED') {
         throw new OutboxRecoveryError(409, 'OUTBOX_NOT_FAILED', 'Sự kiện không còn ở trạng thái FAILED. Hãy tải lại chi tiết.');
       }
-      if (event.failureVersion !== input.expectedFailureVersion) {
+      if (!isTerminalPaymentFailure(event) || event.failureVersion < 1 || event.failureVersion !== input.expectedFailureVersion) {
         throw new OutboxRecoveryError(409, 'STALE_FAILURE_VERSION', 'Sự kiện đã bước sang lần lỗi mới. Hãy tải lại chi tiết trước khi thao tác.');
+      }
+      if (event.topic !== candidate.topic || event.eventKey !== candidate.eventKey
+        || hashEvidence(event.payload) !== hashEvidence(candidate.payload)) {
+        throw new OutboxRecoveryError(409, 'OUTBOX_CAS_CONFLICT', 'Nội dung sự kiện đã thay đổi. Hãy tải lại chi tiết.');
       }
       if (event.payloadPrunedAt !== null) {
         throw new OutboxRecoveryError(409, 'OUTBOX_PAYLOAD_PRUNED', 'Nội dung sự kiện đã được thu gọn theo chính sách lưu trữ. Không thể phát lại tự động.');
@@ -694,11 +712,11 @@ export async function requeuePaymentOutboxCommand(
       }
 
       if (!financeNotificationTopics.has(event.topic)) {
-        const order = await tx.order.findUnique({
-          where: { id: expectedEventKey },
-          select: { status: true, providerTransactionId: true },
-        });
-        if (order?.status !== 'COMPLETED' || !order.providerTransactionId) {
+        const order = await tx.order.findUnique({ where: { id: expectedEventKey } });
+        if (!order || !order.providerTransactionId || !(await matchesPaidOrder(tx, order, event.topic, data))
+          || await tx.paymentProviderTransaction.count({ where: {
+            orderId: order.id, provider: 'sepay', providerTransactionId: order.providerTransactionId, amount: order.amount,
+          } }) !== 1) {
           throw new OutboxRecoveryError(409, 'OUTBOX_DOMAIN_PRECONDITION_FAILED', 'Đơn hàng chưa có đầy đủ xác nhận hoàn tất và biên nhận thanh toán.');
         }
         if (typeof tx.paymentReconciliationItem?.count === 'function') {
@@ -799,58 +817,6 @@ export async function requeuePaymentOutboxCommand(
   }
 
   return txResult;
-}
-
-export async function requeuePaymentOutbox(
-  prisma: PrismaService,
-  outboxId: string,
-  actorId: string,
-  reason: string,
-): Promise<{ id: string; status: string; topic: string }> {
-  const existing = await prisma.outboxEvent.findUnique({ where: { id: outboxId } });
-  if (!existing) throw new Error('OUTBOX_NOT_FOUND');
-  if (existing.status !== 'FAILED') throw new Error('OUTBOX_NOT_FAILED');
-  if (!reason.trim()) throw new Error('OUTBOX_REASON_REQUIRED');
-
-  const parsed = validatePaymentOutboxPayload(existing.topic, existing.payload);
-  if (!parsed.success) throw new Error('OUTBOX_PAYLOAD_INVALID');
-  const data = parsed.data as unknown as Record<string, unknown>;
-  if (!financeNotificationTopics.has(existing.topic)) {
-    const orderId = getOutboxEventKey(existing.topic, data);
-    if (!orderId) throw new Error('OUTBOX_PAYLOAD_INVALID');
-    const order = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true } });
-    if (order?.status !== 'COMPLETED') throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
-  } else if (existing.topic === TOPICS.PAYMENT_EARNING_AVAILABLE) {
-    const earningId = getOutboxEventKey(existing.topic, data);
-    const earning = earningId ? await prisma.instructorEarning.findUnique({ where: { id: earningId }, select: { id: true } }) : null;
-    if (!earning) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
-  } else {
-    const payoutId = getOutboxEventKey(existing.topic, data);
-    const payout = payoutId ? await prisma.payout.findUnique({ where: { id: payoutId }, select: { id: true } }) : null;
-    if (!payout) throw new Error('OUTBOX_DOMAIN_PRECONDITION_FAILED');
-  }
-
-  if (typeof (prisma as { $transaction?: unknown }).$transaction === 'function'
-    && typeof prisma.outboxRecoveryCommand?.create === 'function') {
-    const res = await requeuePaymentOutboxCommand(prisma, {
-      outboxId,
-      actorId,
-      actorRole: 'INTERNAL',
-      commandId: randomUUID(),
-      expectedFailureVersion: existing.failureVersion,
-      reasonCode: 'OPS_VERIFIED_REQUEUE',
-      reason: reason.trim().length >= 10 ? reason.trim() : `${reason.trim()} (internal)`,
-      skipLearningCheck: true,
-    });
-    return { id: res.id, status: res.status, topic: res.topic };
-  }
-
-  const changed = await prisma.outboxEvent.updateMany({
-    where: { id: outboxId, status: 'FAILED' },
-    data: { status: 'PENDING', retryCount: 0, nextAttemptAt: new Date(), lastError: 'MANUAL_REQUEUE' },
-  });
-  if (changed.count !== 1) throw new Error('OUTBOX_NOT_FAILED');
-  return { id: outboxId, status: 'PENDING', topic: existing.topic };
 }
 
 export function stopPaymentOutboxWorker(): Promise<void> {

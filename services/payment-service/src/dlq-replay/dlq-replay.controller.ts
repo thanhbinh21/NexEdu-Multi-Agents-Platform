@@ -14,12 +14,12 @@ import {
   isUuid,
   OUTBOX_RECOVERY_REASON_CODES,
   OutboxRecoveryError,
-  requeuePaymentOutbox,
+  isTerminalPaymentFailure,
+  matchesPaidOrder,
   requeuePaymentOutboxCommand,
   validatePaymentOutboxPayload,
 } from '../lib/outbox.js';
 
-const TERMINAL_YEAR_THRESHOLD = 9000;
 const PAYMENT_OUTBOX_STATUSES = ['PENDING', 'PROCESSING', 'PUBLISHED', 'FAILED', 'ALL'] as const;
 const ORDER_COMPLETION_TOPICS = new Set<string>([
   TOPICS.PAYMENT_ORDER_COMPLETED,
@@ -31,10 +31,6 @@ function mapOutboxErrorCode(lastError: string | null | undefined): string {
   if (lastError === 'OUTBOX_PUBLISH_FAILED' || lastError === 'MANUAL_REQUEUE') return lastError;
   if (lastError.startsWith('INVALID_EVENT_PAYLOAD')) return 'INVALID_EVENT_PAYLOAD';
   return 'OUTBOX_FAILED';
-}
-
-function isTerminalRetryAt(value: Date | null | undefined): boolean {
-  return Boolean(value && value.getUTCFullYear() >= TERMINAL_YEAR_THRESHOLD);
 }
 
 function mapOutboxRow(item: {
@@ -61,7 +57,7 @@ function mapOutboxRow(item: {
     attemptCount: item.retryCount,
     failureVersion: item.failureVersion ?? 0,
     nextAttemptAt: item.nextAttemptAt,
-    isTerminal: item.status === 'FAILED' || isTerminalRetryAt(item.nextAttemptAt),
+    isTerminal: isTerminalPaymentFailure(item),
     traceId: item.traceId,
     errorCode: mapOutboxErrorCode(item.lastError),
     publishedAt: item.publishedAt ?? null,
@@ -297,14 +293,15 @@ export class DlqReplayController {
   @UseGuards(AuthGuard, AdminGuard, ActiveAccountGuard)
   async getRecoveryCommandReceipt(@Req() request: Request, @Res() response: Response) {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
-    if (!(await this.ensureCapability(request, response, 'ops.recovery', traceId))) return response;
+    const actorId = await this.ensureCapability(request, response, 'ops.recovery', traceId);
+    if (!actorId) return response;
     const commandId = String(request.params.commandId || '').trim();
     if (!isUuid(commandId)) {
       return response.status(400).json({ success: false, code: 400, message: 'Mã lệnh không hợp lệ.', data: null, trace_id: traceId });
     }
     try {
       const receipt = await this.prisma.outboxRecoveryCommand.findUnique({ where: { commandId } });
-      if (!receipt) {
+      if (!receipt || receipt.actorId !== actorId) {
         return response.status(404).json({ success: false, code: 404, message: 'Chưa tìm thấy biên nhận lệnh này.', data: null, trace_id: traceId });
       }
       return response.status(200).json({
@@ -320,7 +317,6 @@ export class DlqReplayController {
           expectedFailureVersion: receipt.expectedFailureVersion,
           resultingFailureVersion: receipt.resultingFailureVersion,
           reasonCode: receipt.reasonCode,
-          reason: receipt.reason,
           outcome: receipt.outcome,
           previousStatus: receipt.previousStatus,
           resultingStatus: receipt.resultingStatus,
@@ -364,7 +360,6 @@ export class DlqReplayController {
       const [order, receiptCount, pendingReconCount, earning, payout, unknownPayoutAttemptCount, commands] = await Promise.all([
         orderId ? this.prisma.order.findUnique({
           where: { id: orderId },
-          select: { id: true, productType: true, status: true, amount: true, currency: true, paidAt: true, providerTransactionId: true, createdAt: true, updatedAt: true },
         }) : Promise.resolve(null),
         orderId && typeof this.prisma.paymentProviderTransaction?.count === 'function'
           ? this.prisma.paymentProviderTransaction.count({ where: { orderId } }) : Promise.resolve(0),
@@ -390,19 +385,24 @@ export class DlqReplayController {
               take: 20,
               select: {
                 commandId: true, actorId: true, actorRole: true, expectedFailureVersion: true,
-                resultingFailureVersion: true, reasonCode: true, reason: true, outcome: true,
+                resultingFailureVersion: true, reasonCode: true, outcome: true,
                 previousStatus: true, resultingStatus: true, auditDelivered: true, traceId: true, createdAt: true,
               },
             })
           : Promise.resolve([]),
       ]);
 
+      const hasProviderReceipt = Boolean(order?.providerTransactionId && receiptCount > 0
+        && await this.prisma.paymentProviderTransaction.count({ where: {
+          orderId: order.id, provider: 'sepay', providerTransactionId: order.providerTransactionId, amount: order.amount,
+        } }) === 1);
       let ineligibleReasonCode: string | null = null;
-      if (event.status !== 'FAILED') ineligibleReasonCode = 'OUTBOX_NOT_FAILED';
+      if (!isTerminalPaymentFailure(event) || event.failureVersion < 1) ineligibleReasonCode = 'OUTBOX_NOT_FAILED';
       else if (event.payloadPrunedAt !== null) ineligibleReasonCode = 'OUTBOX_PAYLOAD_PRUNED';
       else if (!payloadValid) ineligibleReasonCode = 'OUTBOX_PAYLOAD_INVALID';
       else if (!identityValid) ineligibleReasonCode = 'OUTBOX_IDENTITY_MISMATCH';
-      else if (isOrderTopic && (!order || order.status !== 'COMPLETED' || !order.providerTransactionId)) ineligibleReasonCode = 'OUTBOX_DOMAIN_PRECONDITION_FAILED';
+      else if (isOrderTopic && (!order || !dataObj || !hasProviderReceipt
+        || !(await matchesPaidOrder(this.prisma, order, event.topic, dataObj)))) ineligibleReasonCode = 'OUTBOX_DOMAIN_PRECONDITION_FAILED';
       else if (isOrderTopic && pendingReconCount > 0) ineligibleReasonCode = 'PENDING_RECONCILIATION_CONFLICT';
       else if (earningId && !earning) ineligibleReasonCode = 'OUTBOX_DOMAIN_PRECONDITION_FAILED';
       else if (payoutId && !payout) ineligibleReasonCode = 'OUTBOX_DOMAIN_PRECONDITION_FAILED';
@@ -429,7 +429,7 @@ export class DlqReplayController {
             status: order.status,
             amountVnd: Math.round(Number(order.amount)),
             currency: order.currency,
-            hasProviderReceipt: receiptCount > 0 || Boolean(order.providerTransactionId),
+            hasProviderReceipt,
             receiptCount,
             pendingReconciliationCount: pendingReconCount,
             paidAt: order.paidAt?.toISOString() ?? null,
@@ -564,11 +564,15 @@ export class DlqReplayController {
     const traceId = readHeaderValue(request.headers['x-trace-id']);
     const id = request.params.id;
     const actorId = readHeaderValue(request.headers['x-internal-call']) || 'internal-operator';
-    const reason = body && typeof body === 'object' && typeof (body as { reason?: unknown }).reason === 'string'
-      ? (body as { reason: string }).reason
-      : '';
+    const parsed = adminRequeueSchema.safeParse(body);
+    if (!isUuid(id) || !parsed.success) {
+      return { success: false, code: 400, message: 'Cần mã lệnh, phiên bản lỗi và lý do hợp lệ.', data: null, trace_id: traceId };
+    }
     try {
-      const result = await requeuePaymentOutbox(this.prisma, id, actorId, reason);
+      const { id: outboxId, status, topic } = await requeuePaymentOutboxCommand(this.prisma, {
+        ...parsed.data, outboxId: id, actorId, actorRole: 'INTERNAL', traceId,
+      });
+      const result = { id: outboxId, status, topic };
       return { success: true, code: 200, message: 'Đã đưa sự kiện trở lại hàng đợi xử lý.', data: result, trace_id: traceId };
     } catch (error) {
       const message = error instanceof Error ? error.message : 'OUTBOX_REQUEUE_FAILED';

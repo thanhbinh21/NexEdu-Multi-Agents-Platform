@@ -1232,10 +1232,13 @@ export class PayoutController {
     } catch {
       return fail(503, 'Chưa thể tra cứu lịch sử SePay Sandbox lúc này. Yêu cầu vẫn giữ nguyên trạng thái UNKNOWN.');
     }
+    if (sandboxDebits.length !== 1) return fail(409, sandboxDebits.length === 0
+      ? 'Chưa có giao dịch ghi nợ xác nhận. Yêu cầu vẫn giữ nguyên trạng thái UNKNOWN.'
+      : 'Có nhiều giao dịch ghi nợ khớp. Yêu cầu vẫn giữ nguyên trạng thái UNKNOWN để kiểm tra thủ công.');
 
-    const outcome: 'SENT' | 'NOT_SENT' = sandboxDebits.length > 0 ? 'SENT' : 'NOT_SENT';
+    const outcome = 'SENT' as const;
     const selectedReference = sandboxDebits[0]?.reference;
-    const status = outcome === 'SENT' ? 'VERIFIED_SENT' : 'FAILED';
+    const status = 'VERIFIED_SENT' as const;
     try {
       const result = await this.prisma.$transaction(async (tx) => {
         await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${id} FOR UPDATE`;
@@ -1273,9 +1276,7 @@ export class PayoutController {
         if (updated.count !== 1) throw new Error('PAYOUT_TRANSFER_ATTEMPT_CHANGED');
         await tx.payout.update({
           where: { id },
-          data: outcome === 'SENT'
-            ? { settlementReference: selectedReference }
-            : { transferStartedAt: null, transferStartedBy: null },
+          data: { settlementReference: selectedReference },
         });
         return { status, duplicate: false };
       }, { timeout: 15_000 });
@@ -1606,7 +1607,7 @@ export class PayoutController {
     if (!this.syncEnabled()) return;
     const attempts = await this.prisma.payoutAttempt.findMany({
       where: { status: 'IN_PROGRESS', payout: { status: 'APPROVED' }, id: { gt: this.lastAttemptId } },
-      select: { id: true, payoutId: true, actorId: true, amount: true, createdAt: true, destinationSnapshot: true },
+      select: { id: true, payoutId: true, attemptNumber: true, actorId: true, amount: true, createdAt: true, destinationSnapshot: true },
       orderBy: { id: 'asc' }, take: 5,
     });
     this.lastAttemptId = attempts.length === 5 ? attempts[4].id : '';
@@ -1617,9 +1618,34 @@ export class PayoutController {
         const amount = toAmount(attempt.amount);
         const rows = await findSandboxDebits(loadSePayConfig(), transferMemo(attempt), amount, attempt.createdAt);
         if (!rows.length) continue;
+        if (rows.length > 1) {
+          const changed = await this.prisma.$transaction(async tx => {
+            await tx.$queryRaw`SELECT id FROM "payouts" WHERE id = ${attempt.payoutId} FOR UPDATE`;
+            const result = await tx.payoutAttempt.updateMany({
+              where: {
+                id: attempt.id, payoutId: attempt.payoutId, status: 'IN_PROGRESS', providerReference: null,
+                settledAt: null, reconciliationEvidence: { equals: Prisma.DbNull },
+                payout: { status: 'APPROVED', attemptCount: attempt.attemptNumber },
+              },
+              data: {
+                status: 'UNKNOWN',
+                failureReason: 'Multiple matching SePay Sandbox debits require manual review',
+                reconciliationEvidence: {
+                  origin: 'SEPAY_SANDBOX_AUTO_RECONCILIATION',
+                  outcome: 'MULTIPLE_MATCHING_SANDBOX_DEBITS',
+                  providerReferences: rows.map(row => row.reference),
+                  providerTransactionIds: rows.map(row => row.id),
+                  reportedAt: new Date().toISOString(),
+                },
+              },
+            });
+            return result.count === 1;
+          });
+          if (changed) logger.warn({ errorCode: 'PAYOUT_MULTIPLE_SANDBOX_DEBITS', traceId }, 'Multiple SePay Sandbox debits require manual review');
+          continue;
+        }
         const cap = await verifyAdminCapability({ caller: 'payment-service', userId: attempt.actorId, capability: 'finance.payout.settle', traceId });
         if (!cap.allowed) continue;
-        // Repeated debits are evidence for one attempt. Keep every reference but settle only the first debit.
         const result = await this.commitSettlement(attempt.payoutId, attempt.actorId, traceId, 'sepay-debit:' + attempt.id, {
           manualTransferConfirmed: true, simulation: true, attemptId: attempt.id, debitConfirmed: true, bankReference: rows[0].reference,
         }, { amount, rows });

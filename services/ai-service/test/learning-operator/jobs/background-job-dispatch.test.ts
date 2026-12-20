@@ -328,4 +328,60 @@ describe('AI background dispatcher wakeup and query coalescing', () => {
       idA1, idB1, idC1, idA2, idA3,
     ]);
   });
+
+  it('A-S: reaches other actors on a later bounded sweep when one actor fills the first page', async () => {
+    const now = new Date();
+    const childOwners = new Map([
+      ['10000000-0000-4000-8000-000000000001', 'actor-heavy'],
+      ['10000000-0000-4000-8000-000000000002', 'actor-heavy'],
+      ['10000000-0000-4000-8000-000000000003', 'actor-heavy'],
+      ['10000000-0000-4000-8000-000000000004', 'actor-small-b'],
+      ['10000000-0000-4000-8000-000000000005', 'actor-small-c'],
+    ]);
+    const rows = [...childOwners.keys()].map((targetId, index) => {
+      const id = `00000000-0000-4000-8000-00000000000${index + 1}`;
+      return {
+        id, schemaVersion: 4, status: 'V4', deliveryRevision: 1, claimToken: null, deliveryState: 'PENDING',
+        nextAttemptAt: new Date(now.getTime() - 5_000 + index * 1_000), lockedUntil: null,
+        executionAttempts: 0, publishAttempts: 0, traceId: id, causationId: null,
+        job: { schemaVersion: 4, jobId: id, kind: 'RUN_CHILD', targetId, targetRevision: 1, deliveryRevision: 1,
+          workflowEpoch: 1, writerGeneration: 1, profileVersion: 'profile-v1',
+          expiresAt: new Date(now.getTime() + 60_000).toISOString() },
+      };
+    });
+    const publishedTargets: string[] = [];
+    const store = {
+      aiRuntimeAuthority: { findUnique: vi.fn(async () => ({ state: 'ACTIVE', backgroundTransportLane: 'KAFKA' })) },
+      aiAgentJobOutbox: {
+        findMany: vi.fn(async ({ where, take }: any) => rows
+          .filter(row => row.deliveryState !== 'COMPLETE' && row.nextAttemptAt <= where.nextAttemptAt.lte
+            && (!row.lockedUntil || row.lockedUntil <= where.AND[0].OR[1].lockedUntil.lte))
+          .sort((a, b) => a.nextAttemptAt.getTime() - b.nextAttemptAt.getTime() || a.id.localeCompare(b.id))
+          .slice(0, take)),
+        updateMany: vi.fn(async ({ where, data }: any) => {
+          const row = rows.find(item => item.id === where.id);
+          if (!row || row.deliveryRevision !== where.deliveryRevision || row.deliveryState !== where.deliveryState
+            || where.claimToken !== undefined && row.claimToken !== where.claimToken) return { count: 0 };
+          if (data.claimToken && data.lockedUntil) Object.assign(row, data);
+          else if (data.publishAttempts?.increment) row.publishAttempts += data.publishAttempts.increment;
+          else if (data.deliveryState === 'DELIVERED') Object.assign(row, data);
+          return { count: 1 };
+        }),
+      },
+      aiChildTask: { findMany: vi.fn(async ({ where }: any) => [...where.id.in].map((id: string, index: number) => ({
+        id, ownerId: childOwners.get(id), createdAt: new Date(now.getTime() + index),
+      }))) },
+      researchTask: {},
+    };
+    const publish = vi.fn(async envelope => { publishedTargets.push((envelope as any).data.targetId); });
+    const dispatcher = new BackgroundJobDispatcherService(store as never, publish as never, vi.fn(async () => undefined) as never);
+
+    await dispatcher.dispatchDue(now, 3);
+    expect(publishedTargets).toEqual([...childOwners.keys()].slice(0, 3));
+    await dispatcher.dispatchDue(now, 3);
+
+    expect(publishedTargets).toEqual([...childOwners.keys()]);
+    expect(store.aiAgentJobOutbox.findMany).toHaveBeenCalledTimes(2);
+    expect(store.aiAgentJobOutbox.findMany.mock.calls.map(([args]) => args.take)).toEqual([3, 3]);
+  });
 });

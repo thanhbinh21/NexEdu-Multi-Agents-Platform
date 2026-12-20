@@ -1151,11 +1151,11 @@ describe('payout controller', () => {
     expect(transaction.outboxEvent.upsert).not.toHaveBeenCalled();
   });
 
-  it('matches the original debit once even with another account, a repeated debit and a second poll', async () => {
+  it('keeps multiple matching sandbox debits in UNKNOWN for manual review', async () => {
     vi.stubEnv('PAYOUT_MANUAL_APPROVAL_ENABLED', 'true');
     const { transaction, getPayout } = setupSettlementMocks();
-    const candidate = { id: attemptId, payoutId, actorId: 'sender', amount: decimal(100000), createdAt: new Date('2026-01-01') };
-    prismaMock.payoutAttempt.findMany.mockResolvedValue([candidate]);
+    const candidate = { id: attemptId, payoutId, attemptNumber: 1, actorId: 'sender', amount: decimal(100000), createdAt: new Date('2026-01-01') };
+    prismaMock.payoutAttempt.findMany.mockResolvedValueOnce([candidate]).mockResolvedValueOnce([candidate]).mockResolvedValueOnce([]);
     vi.mocked(payoutMode).mockReturnValue('test');
     vi.mocked(payoutSource).mockResolvedValue('test');
     const config = vi.spyOn(sepay, 'loadSePayConfig').mockReturnValue({ webhookMode: 'test', accountNumber: '00011122',
@@ -1170,13 +1170,19 @@ describe('payout controller', () => {
       data = [{ ...row, transaction_date: '2026-01-02 12:01:00', reference_number: 'SB124', id: 'tx2' }, row, ...data];
       await controller.syncPayoutDebits();
       await controller.syncPayoutDebits();
-      expect(getPayout()).toMatchObject({ status: 'PAID', settlementReference: 'SB123', destinationSnapshot: { settlement: {
-        simulation: true, providerReferences: ['SB123', 'SB124'],
-      } } });
-      expect(transaction.payoutAllocation.updateMany).toHaveBeenCalledTimes(1);
-      expect(transaction.payoutAttempt.updateMany).toHaveBeenCalledTimes(1);
-      expect(transaction.outboxEvent.upsert).toHaveBeenCalledTimes(1);
-      expect(auditMock.writeAuditLog).toHaveBeenCalledTimes(1);
+      expect(getPayout()).toMatchObject({ status: 'APPROVED', settlementReference: null });
+      expect(transaction.payoutAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: attemptId, payoutId, status: 'IN_PROGRESS' }),
+        data: expect.objectContaining({
+          status: 'UNKNOWN',
+          reconciliationEvidence: expect.objectContaining({
+            outcome: 'MULTIPLE_MATCHING_SANDBOX_DEBITS', providerReferences: ['SB123', 'SB124'], providerTransactionIds: ['tx1', 'tx2'],
+          }),
+        }),
+      }));
+      expect(transaction.payoutAllocation.updateMany).not.toHaveBeenCalled();
+      expect(transaction.outboxEvent.upsert).not.toHaveBeenCalled();
+      expect(auditMock.writeAuditLog).not.toHaveBeenCalled();
       expect(authorityMock.consumeAdminReauthProof).not.toHaveBeenCalled();
     } finally {
       config.mockRestore();
@@ -1285,8 +1291,12 @@ describe('payout controller', () => {
       expect(timeoutRes.status).toHaveBeenCalledWith(503);
       expect(prismaMock.payoutAttempt.updateMany).not.toHaveBeenCalled();
 
-      // 3. Sandbox confirms 0 debits -> FAILED (keeps RESERVED allocations intact)
+      // 3. No posted debit is not proof that the original instruction cannot still settle.
+      prismaMock.$transaction.mockClear();
+      prismaMock.payoutAttempt.updateMany.mockClear();
+      prismaMock.payoutAllocation.updateMany.mockClear();
       debitSpy.mockResolvedValueOnce([]);
+      prismaMock.payout.findUnique.mockResolvedValue(payout);
       prismaMock.payoutAttempt.findUnique
         .mockResolvedValueOnce(null) // pre-lock prior
         .mockResolvedValueOnce(attempt) // pre-lock target
@@ -1295,14 +1305,26 @@ describe('payout controller', () => {
       prismaMock.payoutAttempt.updateMany.mockResolvedValueOnce({ count: 1 });
       const notSentRes = mockResponse('admin-other', 'ADMIN');
       await controller.reconcileSandboxPayoutTransfer({ headers: {}, body: command } as any, notSentRes, payoutId);
-      expect(notSentRes.status).toHaveBeenCalledWith(200);
-      expect(prismaMock.payoutAttempt.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-        where: { id: attemptId, payoutId, status: 'UNKNOWN', reconciliationCommandId: null },
-        data: expect.objectContaining({ status: 'FAILED', reconciliationCommandId: commandId }),
-      }));
+      expect(notSentRes.status).toHaveBeenCalledWith(409);
+      expect(notSentRes.json.mock.calls[0]?.[0].message).toContain('UNKNOWN');
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.payoutAttempt.updateMany).not.toHaveBeenCalled();
       expect(prismaMock.payoutAllocation.updateMany).not.toHaveBeenCalled();
 
-      // 4. Sandbox confirms 1 debit -> VERIFIED_SENT with providerReference
+      // 4. Multiple matching debits need manual review; do not finalize one as the payout.
+      debitSpy.mockResolvedValueOnce([
+        { id: 'sb-1', reference: 'SB-DEBIT-1', date: new Date() },
+        { id: 'sb-2', reference: 'SB-DEBIT-2', date: new Date() },
+      ]);
+      prismaMock.payoutAttempt.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(attempt);
+      const ambiguousRes = mockResponse('admin-other', 'ADMIN');
+      await controller.reconcileSandboxPayoutTransfer({ headers: {}, body: command } as any, ambiguousRes, payoutId);
+      expect(ambiguousRes.status).toHaveBeenCalledWith(409);
+      expect(ambiguousRes.json.mock.calls[0]?.[0].message).toContain('UNKNOWN');
+      expect(prismaMock.$transaction).not.toHaveBeenCalled();
+      expect(prismaMock.payoutAttempt.updateMany).not.toHaveBeenCalled();
+
+      // 5. Sandbox confirms exactly 1 debit -> VERIFIED_SENT with providerReference
       debitSpy.mockResolvedValueOnce([{ id: 'sb-1', reference: 'SB-DEBIT-1', date: new Date() }]);
       prismaMock.payoutAttempt.findUnique
         .mockResolvedValueOnce(null)
@@ -1317,7 +1339,7 @@ describe('payout controller', () => {
         data: expect.objectContaining({ status: 'VERIFIED_SENT', providerReference: 'SB-DEBIT-1' }),
       }));
 
-      // 5. Rejects Live mode on sandbox endpoint (409)
+      // 6. Rejects Live mode on sandbox endpoint (409)
       vi.mocked(payoutMode).mockReturnValueOnce('live');
       const rejectLiveRes = mockResponse('admin-other', 'ADMIN');
       await controller.reconcileSandboxPayoutTransfer({ headers: {}, body: command } as any, rejectLiveRes, payoutId);

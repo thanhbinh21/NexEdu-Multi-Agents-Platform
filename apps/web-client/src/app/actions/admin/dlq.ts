@@ -57,7 +57,6 @@ export interface AdminOutboxRecoveryReceiptDto {
   expectedFailureVersion: number;
   resultingFailureVersion: number;
   reasonCode: string;
-  reason?: string;
   outcome: string;
   previousStatus: string;
   resultingStatus: string;
@@ -170,7 +169,7 @@ export async function searchAdminPaymentOutboxAction(params: {
   limit?: number;
   cursor?: string;
   asOf?: string;
-}) {
+}, expectedUserId?: string) {
   const query = new URLSearchParams();
   if (params.outboxId?.trim()) query.set('outboxId', params.outboxId.trim());
   if (params.orderId?.trim()) query.set('orderId', params.orderId.trim());
@@ -185,13 +184,15 @@ export async function searchAdminPaymentOutboxAction(params: {
     `/payment/api/admin/payment-outbox/search${suffix}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
 export async function lookupAdminPaymentOutboxByFinanceRefAction(params: {
   paymentCode?: string;
   providerTransactionId?: string;
-}) {
+}, expectedUserId?: string) {
   const body: Record<string, string> = {};
   if (params.paymentCode?.trim()) body.paymentCode = params.paymentCode.trim();
   if (params.providerTransactionId?.trim()) body.providerTransactionId = params.providerTransactionId.trim();
@@ -199,46 +200,58 @@ export async function lookupAdminPaymentOutboxByFinanceRefAction(params: {
     '/payment/api/admin/payment-outbox/lookup',
     { method: 'POST', body: JSON.stringify(body) },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function getAdminPaymentOutboxCommandAction(commandId: string) {
+export async function getAdminPaymentOutboxCommandAction(commandId: string, expectedUserId?: string) {
   return callApi<AdminOutboxRecoveryReceiptDto>(
     `/payment/api/admin/payment-outbox/commands/${encodeURIComponent(commandId)}`,
     { method: 'GET' },
     true,
+    undefined,
+    expectedUserId,
   );
 }
 
-export async function getAdminPaymentOutboxCaseAction(outboxId: string): Promise<AdminPaymentOutboxCaseDto> {
-  const [detailRes, dlqRes] = await Promise.allSettled([
-    callApi<AdminPaymentOutboxDetailDto>(
-      `/payment/api/admin/payment-outbox/${encodeURIComponent(outboxId)}/detail`,
-      { method: 'GET' },
-      true,
-    ),
-    callApi<{ events: AdminFailedEventDto[]; pagination: PaginationDto }>(
-      `/learning/api/admin/dlq?eventId=${encodeURIComponent(outboxId)}&limit=20`,
-      { method: 'GET' },
-      true,
-    ),
-  ]);
-
-  const detail = detailRes.status === 'fulfilled' && detailRes.value.success ? detailRes.value.data : null;
+export async function getAdminPaymentOutboxCaseAction(outboxId: string, expectedUserId?: string): Promise<AdminPaymentOutboxCaseDto> {
+  const detailRes = await callApi<AdminPaymentOutboxDetailDto>(
+    `/payment/api/admin/payment-outbox/${encodeURIComponent(outboxId)}/detail`,
+    { method: 'GET' },
+    true,
+    undefined,
+    expectedUserId,
+  );
+  const detail = detailRes.success ? detailRes.data : null;
   const detailError = detail
     ? null
-    : detailRes.status === 'fulfilled'
-      ? (detailRes.value.code === 403 ? 'Bạn không có quyền xem chi tiết Payment Outbox.' : detailRes.value.message || 'Chưa tải được chi tiết Payment Outbox.')
-      : 'Chưa kết nối được Payment owner.';
+    : detailRes.code === 403
+        ? 'Bạn không có quyền xem chi tiết Payment Outbox.'
+        : detailRes.code === 409
+          ? 'Phiên đăng nhập đã thay đổi. Hãy tải lại trang trước khi tiếp tục.'
+          : 'Chưa tải được chi tiết Payment Outbox.';
 
-  const dlqEvents = dlqRes.status === 'fulfilled' && dlqRes.value.success && dlqRes.value.data
-    ? dlqRes.value.data.events
+  const dlqRes = detail
+    ? await callApi<{ events: AdminFailedEventDto[]; pagination: PaginationDto }>(
+      `/learning/api/admin/dlq?eventId=${encodeURIComponent(outboxId)}&topic=${encodeURIComponent(detail.outbox.topic)}&limit=20`,
+      { method: 'GET' },
+      true,
+      undefined,
+      expectedUserId,
+    )
+    : null;
+
+  const dlqEvents = dlqRes?.success && dlqRes.data
+    ? dlqRes.data.events
     : [];
-  const dlqError = dlqRes.status === 'fulfilled' && dlqRes.value.success
+  const dlqError = dlqRes?.success
     ? null
-    : dlqRes.status === 'fulfilled' && dlqRes.value.code === 403
+    : dlqRes?.code === 403
       ? 'Bạn không có quyền xem DLQ tại Learning.'
-      : 'Chưa xác định được trạng thái DLQ từ Learning.';
+      : dlqRes?.code === 409
+        ? 'Phiên đăng nhập đã thay đổi. Hãy tải lại trang trước khi tiếp tục.'
+        : 'Chưa xác định được trạng thái DLQ từ Learning.';
 
   let entitlement: AdminOrderEntitlementReadbackDto | null = null;
   let entitlementError: string | null = null;
@@ -251,6 +264,8 @@ export async function getAdminPaymentOutboxCaseAction(outboxId: string): Promise
       `/learning/api/admin/dlq/order-entitlement/${encodeURIComponent(orderId)}`,
       { method: 'GET' },
       true,
+      undefined,
+      expectedUserId,
     ).catch(() => null);
     if (entRes?.success && entRes.data) {
       entitlement = entRes.data;
@@ -259,6 +274,8 @@ export async function getAdminPaymentOutboxCaseAction(outboxId: string): Promise
     } else {
       entitlementError = 'Chưa xác định được quyền học thực tế từ Learning.';
     }
+  } else if (isOrderTopic) {
+    entitlementError = 'Không xác định được mã đơn để kiểm tra quyền học.';
   }
 
   return { detail, detailError, dlqEvents, dlqError, entitlement, entitlementError };
@@ -270,7 +287,7 @@ export async function requeueAdminPaymentOutboxV2Action(input: {
   expectedFailureVersion: number;
   reasonCode: PaymentOutboxReasonCode;
   reason: string;
-}) {
+}, expectedUserId?: string) {
   return callApi<{
     id: string;
     status: string;
@@ -290,14 +307,8 @@ export async function requeueAdminPaymentOutboxV2Action(input: {
       }),
     },
     true,
-  );
-}
-
-export async function requeueAdminPaymentOutboxAction(id: string, reason: string) {
-  return callApi<{ id: string; status: string; topic: string }>(
-    `/payment/api/admin/payment-outbox/${encodeURIComponent(id)}/requeue`,
-    { method: 'POST', body: JSON.stringify({ reason }) },
-    true,
+    undefined,
+    expectedUserId,
   );
 }
 

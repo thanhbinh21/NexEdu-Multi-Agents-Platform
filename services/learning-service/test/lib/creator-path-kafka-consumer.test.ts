@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/infrastructure/clients/course-client.js', () => ({ getCourseVersionById: mocks.getCourseVersionById }));
 vi.mock('@lms/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), fatal: vi.fn() } }));
 
-const { handleCreatorPathOrderCompletedEvent, handleCreatorPathOrderRefundedEvent } = await import('../../src/infrastructure/messaging/kafka-consumer.js');
+const { handleCreatorPathOrderCompletedEvent } = await import('../../src/infrastructure/messaging/kafka-consumer.js');
 const prisma = {
   creatorPathEnrollmentManifest: { findUnique: mocks.manifestFindUnique, create: mocks.manifestCreate },
   enrollment: { findUnique: mocks.enrollmentFindUnique, create: mocks.enrollmentCreate, updateMany: mocks.enrollmentUpdateMany },
@@ -352,45 +352,23 @@ describe('Creator Path order entitlement consumer', () => {
     expect(mocks.sourceCreate).toHaveBeenCalledWith({ data: expect.objectContaining({ enrollmentId: 'trial-enrollment', sourceId: orderId, courseVersionId: versionId }) });
   });
 
-  it.each(['PATH_FIXED', undefined] as const)('refunds later-added Content sources for %s Path purchases', async (pricingModel) => {
-    mocks.sourceFindMany.mockResolvedValue([{ sourceLineId: 'path-update:later', courseVersionId: versionId, enrollment: { courseId: contentId } }]);
-    mocks.enrollmentFindUnique.mockResolvedValue({ id: 'enrollment-1', orderId: null, revokedAt: null });
-    mocks.sourceCount.mockResolvedValue(0);
-    await handleCreatorPathOrderRefundedEvent(prisma, { event_id: 'refund-fixed', trace_id: 'trace', data: {
-      ...(pricingModel ? { pricing_model: pricingModel } : {}), order_id: orderId, user_id: 'learner-1', creator_path_id: pathId,
-      path_revision: 2, path_fingerprint: 'original', entries: [{ line_id: 'original', content_id: contentId, course_version_id: versionId, access_at_quote: 'ALREADY_OWNED' }],
-      refund_reason: 'Development refund', refunded_at: new Date().toISOString(),
-    } });
-    expect(mocks.sourceFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { sourceType: 'PATH_ORDER', sourceId: orderId, ...(pricingModel ? {} : { sourceLineId: { startsWith: 'path-update:' } }) } }));
-    expect(mocks.sourceFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { sourceType_sourceId_sourceLineId: expect.objectContaining({ sourceLineId: 'path-update:later' }) } }));
-    expect(mocks.enrollmentUpdateMany).toHaveBeenCalledOnce();
+  it.each(['PATH_FIXED', undefined] as const)('rejects a conflicting manifest for the same %s purchase', async (pricingModel) => {
+    const event = completedEvent();
+    const data = pricingModel ? { ...event.data, pricing_model: pricingModel, path_price_vnd: 125000, amount: 125000,
+      entries: event.data.entries.map(entry => ({ ...entry, unit_price_vnd: 0, charged_amount_vnd: 0 })) } : event.data;
+    mocks.manifestFindUnique.mockResolvedValueOnce({ requestHash: 'different-manifest' });
+    await expect(handleCreatorPathOrderCompletedEvent(prisma, { ...event, data }))
+      .rejects.toThrow('reused for a different manifest');
+    expect(mocks.transaction).not.toHaveBeenCalled();
+    expect(mocks.sourceCreate).not.toHaveBeenCalled();
   });
 
-  it('refunds only this Path source and preserves access supplied by another purchase', async () => {
-    mocks.enrollmentFindUnique.mockResolvedValue({
-      id: 'enrollment-1', userId: 'learner-1', courseId: contentId, courseVersionId: versionId, orderId: null, revokedAt: null,
-    });
-    mocks.sourceCount.mockResolvedValue(1);
-
-    await handleCreatorPathOrderRefundedEvent(prisma, {
-      event_id: 'path-refund-event-1',
-      trace_id: 'trace-path-refund',
-      data: {
-        order_id: orderId,
-        user_id: 'learner-1',
-        creator_path_id: pathId,
-        path_revision: 2,
-        path_fingerprint: 'path-fingerprint',
-        entries: [{ line_id: 'line-1', content_id: contentId, course_version_id: versionId, access_at_quote: 'NEW' }],
-        refund_reason: 'Full Path refund',
-        refunded_at: '2026-10-27T01:00:00.000Z',
-      },
-    });
-
-    expect(mocks.sourceUpdateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'source-1', revokedAt: null },
-      data: expect.objectContaining({ revocationReason: 'Full Path refund' }),
-    }));
+  it('keeps later grants and certificates intact on duplicate Path delivery', async () => {
+    const event = completedEvent();
+    const requestHash = createHash('sha256').update(JSON.stringify(CreatorPathOrderCompletedSchema.parse(event.data))).digest('hex');
+    mocks.manifestFindUnique.mockResolvedValueOnce({ requestHash });
+    await handleCreatorPathOrderCompletedEvent(prisma, event);
+    expect(mocks.transaction).not.toHaveBeenCalled();
     expect(mocks.enrollmentUpdateMany).not.toHaveBeenCalled();
     expect(mocks.certificateUpdateMany).not.toHaveBeenCalled();
   });

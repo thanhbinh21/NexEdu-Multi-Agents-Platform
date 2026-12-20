@@ -2,6 +2,27 @@ import { describe, expect, it, vi } from 'vitest';
 import { ReconciliationController } from '../../src/infrastructure/recovery/reconciliation.controller.js';
 
 describe('Learning reconciliation snapshots', () => {
+  it.each([
+    [null, null, false, 'MISSING'],
+    [null, null, true, 'DLQ'],
+    [null, { revokedAt: new Date(), enrollment: { revokedAt: null } }, false, 'REVOKED'],
+    [null, { revokedAt: null, enrollment: { revokedAt: null } }, false, 'RECORDED'],
+    [{ revokedAt: new Date() }, null, false, 'REVOKED'],
+  ] as const)('checks secondary sources and DLQ before authorizing redelivery %#', async (primary, secondary, failed, expected) => {
+    const orderId = '11111111-1111-4111-8111-111111111111';
+    const eventId = '22222222-2222-4222-8222-222222222222';
+    const db = {
+      enrollment: { findUnique: vi.fn().mockResolvedValue(primary) },
+      enrollmentEntitlementSource: { findMany: vi.fn().mockResolvedValue(secondary ? [secondary] : []) },
+      creatorPathEnrollmentManifest: { findUnique: vi.fn().mockResolvedValue(null) },
+      failedEvent: { findFirst: vi.fn().mockResolvedValue(failed ? { id: 'failed' } : null) },
+    };
+    const response = await new ReconciliationController(db as never).getOrderEffects({
+      headers: {}, query: { orderId, eventId },
+    } as never);
+    expect(response.data).toEqual({ orderId, eventId, state: expected });
+  });
+
   it('returns Path manifests with their order-owned entitlement sources only', async () => {
     const manifest = {
       pathId: 'path-1',

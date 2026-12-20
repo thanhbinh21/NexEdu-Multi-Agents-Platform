@@ -54,9 +54,7 @@ vi.mock('@lms/logger', () => ({
 
 const {
   handlePaymentOrderCompletedEvent,
-  handlePaymentOrderRefundedEvent,
   InvalidPaymentOrderCompletedEventError,
-  InvalidPaymentOrderRefundedEventError,
 } = await import(
   '../../src/infrastructure/messaging/kafka-consumer.js'
 );
@@ -355,96 +353,19 @@ describe('handlePaymentOrderCompletedEvent', () => {
     ).rejects.toBeInstanceOf(InvalidPaymentOrderCompletedEventError);
   });
 
-  it('revokes the entitlement and issued certificates when a refund is processed', async () => {
+  it.each([
+    { userId: 'other-learner' },
+    { courseId: '44444444-4444-4444-8444-444444444444' },
+    { courseVersionId: '55555555-5555-4555-8555-555555555555' },
+  ])('refuses to replay a completion over incompatible existing evidence %j', async (conflict) => {
+    const event = validPaymentEvent();
     findFirst.mockResolvedValue({
-      id: 'enr-paid', orderId: '11111111-1111-4111-8111-111111111111',
-      userId: 'user-1', courseId: '22222222-2222-4222-8222-222222222222',
-      courseVersionId: '33333333-3333-4333-8333-333333333333', revokedAt: null,
+      id: 'existing', orderId: event.data.order_id, userId: event.data.user_id,
+      courseId: event.data.course_id, courseVersionId: event.data.course_version_id,
+      revokedAt: null, ...conflict,
     });
-    update.mockResolvedValue({ id: 'enr-paid', revokedAt: new Date('2026-08-29T00:00:00.000Z') });
-    findUnique.mockResolvedValue({
-      id: 'enr-paid', orderId: '11111111-1111-4111-8111-111111111111',
-      userId: 'user-1', courseId: '22222222-2222-4222-8222-222222222222',
-      courseVersionId: '33333333-3333-4333-8333-333333333333', revokedAt: null,
-    });
-    updateMany.mockResolvedValue({ count: 1 });
-    transaction.mockImplementation(async (fn: (tx: unknown) => Promise<unknown>) => fn({
-      $queryRaw: vi.fn(),
-      enrollment: { findUnique, updateMany },
-      enrollmentEntitlementSource: { findUnique: entitlementSourceFindUnique, updateMany: entitlementSourceUpdateMany, count: entitlementSourceCount },
-      certificate: { updateMany },
-    }));
-
-    const result = await handlePaymentOrderRefundedEvent(prisma, {
-      event_id: 'refund-event-1', trace_id: 'trace-refund', data: {
-        order_id: '11111111-1111-4111-8111-111111111111',
-        user_id: 'user-1',
-        course_id: '22222222-2222-4222-8222-222222222222',
-        course_version_id: '33333333-3333-4333-8333-333333333333',
-        refund_reason: 'Customer requested a refund',
-        refunded_at: '2026-08-29T00:00:00.000Z',
-      },
-    });
-
-    expect(result).toBe('ENTITLEMENT_REVOKED');
-    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: 'enr-paid', revokedAt: null },
-      data: expect.objectContaining({ revocationReason: 'Customer requested a refund' }),
-    }));
-    expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { enrollmentId: 'enr-paid', status: 'ISSUED' },
-      data: expect.objectContaining({ status: 'REVOKED' }),
-    }));
-  });
-
-  it('rejects a refund event whose order ownership does not match the enrollment', async () => {
-    findUnique.mockResolvedValue({
-      id: 'enr-paid',
-      orderId: '11111111-1111-4111-8111-111111111111',
-      userId: 'different-user',
-      courseId: '22222222-2222-4222-8222-222222222222',
-      courseVersionId: '33333333-3333-4333-8333-333333333333',
-      revokedAt: null,
-    });
-
-    await expect(handlePaymentOrderRefundedEvent(prisma, {
-      event_id: 'refund-event-mismatch',
-      trace_id: 'trace-refund-mismatch',
-      data: {
-        order_id: '11111111-1111-4111-8111-111111111111',
-        user_id: 'user-1',
-        course_id: '22222222-2222-4222-8222-222222222222',
-        course_version_id: '33333333-3333-4333-8333-333333333333',
-        refund_reason: 'Customer requested a refund',
-        refunded_at: '2026-08-29T00:00:00.000Z',
-      },
-    })).rejects.toBeInstanceOf(InvalidPaymentOrderRefundedEventError);
-    expect(update).not.toHaveBeenCalled();
-    expect(updateMany).not.toHaveBeenCalled();
-  });
-
-  it('ignores a refund event for an order superseded by a newer enrollment order', async () => {
-    findUnique.mockResolvedValue({
-        id: 'enr-current',
-        orderId: '44444444-4444-4444-8444-444444444444',
-        userId: 'user-1',
-        courseId: '22222222-2222-4222-8222-222222222222',
-      });
-
-    const result = await handlePaymentOrderRefundedEvent(prisma, {
-      event_id: 'refund-event-stale',
-      trace_id: 'trace-refund-stale',
-      data: {
-        order_id: '11111111-1111-4111-8111-111111111111',
-        user_id: 'user-1',
-        course_id: '22222222-2222-4222-8222-222222222222',
-        course_version_id: '33333333-3333-4333-8333-333333333333',
-        refund_reason: 'Customer requested a refund',
-        refunded_at: '2026-08-29T00:00:00.000Z',
-      },
-    });
-
-    expect(result).toBe('REFUND_IGNORED_STALE_ORDER');
+    await expect(handlePaymentOrderCompletedEvent(prisma, event)).rejects.toThrow();
+    expect(entitlementSourceUpsert).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
   });

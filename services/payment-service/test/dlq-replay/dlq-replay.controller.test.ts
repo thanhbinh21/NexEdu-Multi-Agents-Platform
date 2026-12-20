@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { Prisma } from '../../src/generated/prisma/index.js';
 const replayPaymentOrderCompletedEvent = vi.hoisted(() => vi.fn());
 const replayCreatorPathOrderCompletedEvent = vi.hoisted(() => vi.fn());
 const verifyAdminCapability = vi.hoisted(() => vi.fn(async () => ({ allowed: true, code: 200, message: 'OK' })));
@@ -152,6 +153,25 @@ describe('Payment DLQ owner replay', () => {
     expect(res.status).toHaveBeenCalledWith(403);
   });
 
+  it('keeps the original receipt lookup restricted to the issuing actor', async () => {
+    prisma.outboxRecoveryCommand = { findUnique: vi.fn().mockResolvedValue({ actorId: 'admin-2', reason: 'private' }) };
+    const json = vi.fn();
+    const res = { locals: { userId: 'admin-1' }, status: vi.fn(() => ({ json })) };
+    await controller.getRecoveryCommandReceipt({
+      headers: {}, params: { commandId: '66666666-6666-4666-8666-666666666666' },
+    } as never, res as never);
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(JSON.stringify(json.mock.calls)).not.toContain('private');
+  });
+
+  it('requires the original command and failure version for internal requeue too', async () => {
+    const result = await controller.requeueOutbox({
+      headers: { 'x-internal-call': 'learning-service' }, params: { id: '44444444-4444-4444-8444-444444444444' },
+    } as never, { reason: 'Retry without failure version' });
+    expect(result.code).toBe(400);
+    expect(requeuePaymentOutboxCommand).not.toHaveBeenCalled();
+  });
+
   it('R2: returns 404 when command receipt is missing after lost HTTP response', async () => {
     prisma.outboxRecoveryCommand = { findUnique: vi.fn().mockResolvedValue(null) };
     const json = vi.fn();
@@ -211,7 +231,10 @@ describe('Payment DLQ owner replay', () => {
       updatedAt: new Date('2026-12-20T00:05:00.000Z'),
     };
     prisma.outboxEvent = { findUnique: vi.fn().mockResolvedValue(event) };
-    prisma.order = { findUnique: vi.fn().mockResolvedValue({ id: orderId, productType: 'COURSE', status: 'COMPLETED', amount: 250000, currency: 'VND', paidAt: new Date('2026-12-20T00:00:00.000Z'), providerTransactionId: 'SECRET-TX-999', createdAt: new Date('2026-12-20T00:00:00.000Z'), updatedAt: new Date('2026-12-20T00:00:00.000Z') }) };
+    prisma.order = { findUnique: vi.fn().mockResolvedValue({ id: orderId, productType: 'COURSE', status: 'COMPLETED',
+      courseId: event.payload.course_id, courseVersionId: event.payload.course_version_id,
+      userId: event.payload.user_id, instructorId: event.payload.instructor_id, paymentCode: event.payload.payment_reference,
+      revenueSharePct: new Prisma.Decimal('0.7'), platformFeePct: new Prisma.Decimal('0.3'), amount: new Prisma.Decimal(250000), currency: 'VND', paidAt: new Date('2026-12-20T00:00:00.000Z'), providerTransactionId: 'SECRET-TX-999', createdAt: new Date('2026-12-20T00:00:00.000Z'), updatedAt: new Date('2026-12-20T00:00:00.000Z') }) };
     prisma.paymentProviderTransaction = { count: vi.fn().mockResolvedValue(1) };
     prisma.paymentReconciliationItem = { count: vi.fn().mockResolvedValue(0) };
     prisma.instructorEarning = { findUnique: vi.fn().mockResolvedValue({ id: 'earning-1', orderId, status: 'AVAILABLE', netAmount: 175000, createdAt: new Date('2026-12-20T00:00:00.000Z') }) };

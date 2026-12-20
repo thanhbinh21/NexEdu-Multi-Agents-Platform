@@ -304,7 +304,7 @@ export class DlqController {
     const traceId = (req.headers['x-trace-id'] as string) || crypto.randomUUID();
     const actorId = readActorId(req);
     const orderId = String(req.params.orderId ?? '').trim();
-    if (!orderId) {
+    if (!/^[a-z0-9-]{1,128}$/i.test(orderId)) {
       return res.status(400).json({ success: false, code: 400, message: 'Thiếu mã đơn hàng cần kiểm tra quyền học.', data: null, trace_id: traceId });
     }
     const capability = await verifyAdminCapability({ caller: 'learning-service', userId: actorId, capability: 'ops.recovery', traceId });
@@ -333,7 +333,14 @@ export class DlqController {
           select: { id: true, pathId: true, pathRevision: true, pathFingerprint: true, sourceOrderId: true, manifest: true, createdAt: true },
         }),
         this.prisma.outboxEvent.findMany({
-          where: { eventKey: orderId },
+          // Both signal types are partitioned by learner. Only dedupeKey binds the order.
+          where: {
+            OR: [
+              { topic: TOPICS.ENROLLMENT_CREATED, dedupeKey: `${TOPICS.ENROLLMENT_CREATED}:${orderId}` },
+              { topic: TOPICS.ENROLLMENT_CREATED, dedupeKey: { startsWith: `${TOPICS.ENROLLMENT_CREATED}:${orderId}:` } },
+              { topic: TOPICS.PATH_ENROLLED, dedupeKey: `${TOPICS.PATH_ENROLLED}:${orderId}` },
+            ],
+          },
           orderBy: { createdAt: 'desc' },
           take: 20,
           select: { id: true, topic: true, status: true, retryCount: true, nextAttemptAt: true, lastError: true, publishedAt: true, createdAt: true, updatedAt: true },
