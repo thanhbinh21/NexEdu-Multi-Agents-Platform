@@ -1,3 +1,4 @@
+import { RoadmapBreadcrumb } from '@/components/roadmap/roadmap-breadcrumb';
 import { RoadmapLearnerProvider } from '@/components/roadmap/learner/roadmap-learner-provider';
 import { ReaderPanels, ReaderSection } from '@/components/roadmap/reader/reader-panels';
 import { legacyRoadmapSlug, legacyRoadmapHref } from '@/components/roadmap/legacy-roadmap';
@@ -109,23 +110,10 @@ export default async function RoadmapItemPage({
 
   return (
     <PublicPageShell publicPresentation="discovery" mainClassName="flex flex-col gap-6 py-4 md:gap-8 md:py-8">
-      <nav aria-label="Đường dẫn trang" className="flex flex-wrap items-center gap-2 text-sm text-foreground/80">
-        <Link href="/" className="hover:text-primary transition-colors">
-          Trang chủ
-        </Link>
-        <span aria-hidden="true">/</span>
-        <Link href="/roadmaps" className="hover:text-primary transition-colors">
-          Lộ trình
-        </Link>
-        <span aria-hidden="true">/</span>
-        <Link prefetch={false} href={returnHref} className="hover:text-primary transition-colors font-medium text-foreground/80">
-          {roadmap.data.roadmap.title}
-        </Link>
-        <span aria-hidden="true">/</span>
-        <span className="font-semibold text-foreground break-words">
-          {result.data.item.title}
-        </span>
-      </nav>
+      <RoadmapBreadcrumb
+        title={result.data.item.title}
+        parent={{ title: roadmap.data.roadmap.title, href: returnHref }}
+      />
 
       <header className="flex flex-col gap-3 rounded-3xl border border-white/80 bg-white/75 p-6 shadow-xs backdrop-blur-xl md:p-8">
         <div className="flex flex-wrap items-center gap-2.5">

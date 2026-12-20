@@ -1,3 +1,4 @@
+import { RoadmapBreadcrumb } from '@/components/roadmap/roadmap-breadcrumb';
 import { getRoadmapCatalog } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicPageHeader, PublicState } from '@/components/shared/public-page';
 import { RoadmapExplore } from '@/components/roadmap/discovery/roadmap-explore';
@@ -37,7 +38,8 @@ export default async function RoadmapsPage({
   const skillAll = params.skillAll === '1' || (legacyAll && (!kind || kind === 'SKILL_BASED'));
 
   return (
-    <PublicPageShell publicPresentation="discovery" mainClassName="flex flex-col gap-6 py-6 md:gap-8 md:py-10">
+    <PublicPageShell publicPresentation="discovery" mainClassName="flex flex-col gap-6 py-4 md:gap-8 md:py-8">
+      <RoadmapBreadcrumb />
       {!result.success || !result.data ? (
         <>
           <PublicPageHeader

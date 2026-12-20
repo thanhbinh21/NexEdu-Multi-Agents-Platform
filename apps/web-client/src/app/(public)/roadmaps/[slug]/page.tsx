@@ -1,7 +1,8 @@
+import { RoadmapBreadcrumb } from '@/components/roadmap/roadmap-breadcrumb';
 import { legacyRoadmapSlug, legacyRoadmapHref } from '@/components/roadmap/legacy-roadmap';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ArrowLeft, ArrowRight, Sparkles, Route, Layers } from 'lucide-react';
+import { ArrowRight, Sparkles, Route, Layers } from 'lucide-react';
 import { getRoadmap, getRoadmapCatalog } from '@/app/actions/roadmap';
 import { PublicPageShell, PublicState } from '@/components/shared/public-page';
 import { RoadmapJourney } from '@/components/roadmap/roadmap-journey';
@@ -31,13 +32,7 @@ export default async function RoadmapPage({ params, searchParams }: {
 
   return (
     <PublicPageShell publicPresentation="discovery" mainClassName="flex flex-col gap-6 py-4 md:gap-8 md:py-8">
-      <Link
-        className="inline-flex items-center gap-2 self-start rounded-lg text-sm font-semibold text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        href="/roadmaps"
-      >
-        <ArrowLeft className="size-4" aria-hidden="true" />
-        Khám phá roadmap khác
-      </Link>
+      <RoadmapBreadcrumb title={roadmap?.title ?? (result.code === 404 ? 'Không tìm thấy lộ trình' : 'Chi tiết lộ trình')} />
 
       {result.success && result.data && roadmap && ThemeIcon ? (
         <>
@@ -50,7 +45,7 @@ export default async function RoadmapPage({ params, searchParams }: {
                 >
                   <ThemeIcon size={32} className="shrink-0" aria-hidden="true" />
                 </div>
-                <div className="flex flex-col gap-2">
+                <div className="flex min-w-0 flex-col gap-2 [overflow-wrap:anywhere]">
                   <h1 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tight text-foreground">
                     {roadmap.title}
                   </h1>
@@ -84,7 +79,7 @@ export default async function RoadmapPage({ params, searchParams }: {
             </div>
           </header>
 
-          <RoadmapScopeNotice roadmap={roadmap} />
+          <RoadmapScopeNotice roadmap={roadmap} items={result.data.items} />
           <RoadmapJourney key={roadmap.id} view={result.data} />
           {related.length > 0 && (
             <section className="flex flex-col gap-5 border-t border-border/70 pt-8">

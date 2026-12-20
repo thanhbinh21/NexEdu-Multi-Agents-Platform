@@ -47,10 +47,12 @@ describe('public roadmap Item page', () => {
   it('matches roadmap sequence numbering and advisory prerequisite language', async () => {
     const element = await RoadmapItemPage({
       params: Promise.resolve({ slug: 'sequence-test', itemId: 'target' }),
-      searchParams: Promise.resolve({}),
+      searchParams: Promise.resolve({ view: 'sections' }),
     });
     const html = renderToStaticMarkup(element);
 
+    expect(html).toContain('/roadmaps/sequence-test?view=sections#roadmap-item-target');
+    expect(html).toMatch(/<span aria-current="page"[^>]*>target<\/span>/);
     expect(html).toContain('aria-label="Mở rộng tất cả"');
     expect(html).toContain('aria-label="Thu gọn tất cả"');
     expect(html).toMatch(/aria-expanded="true" aria-controls="khai-niem-panel"/);
