@@ -173,6 +173,10 @@ function isLegacyQaPolicy(version: CourseVersionInfo | null | undefined): boolea
     && (version.completionPolicy?.supportPromise === null || version.completionPolicy?.supportPromise === undefined));
 }
 
+function lessonRouteId(stableLessonKey: string): string {
+  return stableLessonKey.replace(/^lesson:/, '');
+}
+
 function versionContainsLesson(version: CourseVersionInfo, lessonId: string): boolean {
   return version.sections.some((section) => section.lessons.some((lesson) =>
     lesson.id === lessonId || lesson.stableLessonKey === lessonId || lesson.stableLessonKey === `lesson:${lessonId}`,
@@ -610,9 +614,7 @@ export class LearningController {
         lessons: chapter.lessons.map((lesson) => {
           const resume = resumeMap.get(lesson.id);
           const evidence = evidenceMap.get(lesson.id);
-          const legacyLessonId = lesson.stableLessonKey.startsWith('lesson:')
-            ? lesson.stableLessonKey.slice('lesson:'.length)
-            : lesson.stableLessonKey;
+          const legacyLessonId = lessonRouteId(lesson.stableLessonKey);
           const contentType = lesson.type === 'ARTICLE'
             ? 'TEXT' as const
             : lesson.videoSource === 'YOUTUBE' ? 'YOUTUBE' as const : 'VIDEO' as const;
@@ -1218,7 +1220,7 @@ export class LearningController {
           title: candidate.type === 'LESSON_STARTED' || candidate.type === 'LESSON_COMPLETED' ? lessonTitle : courseTitle,
           detail,
           href: lesson
-            ? `/learn/${encodeURIComponent(candidate.courseId)}/lesson/${encodeURIComponent(lesson.id)}?${params.toString()}`
+            ? `/learn/${encodeURIComponent(candidate.courseId)}/lesson/${encodeURIComponent(lessonRouteId(lesson.stableLessonKey))}?${params.toString()}`
             : `/learn/${encodeURIComponent(candidate.courseId)}?${params.toString()}`,
         };
       });
@@ -4253,9 +4255,7 @@ export class LearningController {
         throw new ServiceUnavailableException('Creator Content snapshot is invalid');
       }
 
-      const legacyLessonId = lesson.stableLessonKey.startsWith('lesson:')
-        ? lesson.stableLessonKey.slice('lesson:'.length)
-        : lesson.stableLessonKey;
+      const legacyLessonId = lessonRouteId(lesson.stableLessonKey);
       const contentType = lesson.type === 'ARTICLE'
         ? 'TEXT' as const
         : lesson.videoSource === 'YOUTUBE' ? 'YOUTUBE' as const : 'VIDEO' as const;
